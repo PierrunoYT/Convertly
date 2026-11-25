@@ -1,6 +1,6 @@
 //! File identity details that std does not expose: the Windows 128-bit file ID
 //! (`FILE_ID_INFO`) and the Linux inode generation. It lives in its own crate so
-//! ConvertCraft itself can forbid unsafe code.
+//! Convertly itself can forbid unsafe code.
 //!
 //! The 64-bit `nFileIndex` from `GetFileInformationByHandle` is not unique on ReFS,
 //! which has 128-bit IDs; `FileIdInfo` is the documented identity on every file system.

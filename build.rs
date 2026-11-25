@@ -28,7 +28,7 @@ fn embed_icon() {
         .collect();
 
     let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let ico_path = out_dir.join("convertcraft.ico");
+    let ico_path = out_dir.join("convertly.ico");
     let file = std::fs::File::create(&ico_path).expect("create icon file");
     IcoEncoder::new(file)
         .encode_images(&frames)

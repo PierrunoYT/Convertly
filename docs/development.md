@@ -2,7 +2,7 @@
 
 ## Build and run
 
-The Cargo package is `convertcraft`, version `0.1.0`, using Rust edition 2024. Use a current stable Rust toolchain and native platform build tools. A graphical desktop is needed to run the application. FFmpeg is an optional runtime dependency, not a bundled Cargo dependency.
+The Cargo package is `convertly`, version `0.1.0`, using Rust edition 2024. Use a current stable Rust toolchain and native platform build tools. A graphical desktop is needed to run the application. FFmpeg is an optional runtime dependency, not a bundled Cargo dependency.
 
 ```sh
 cargo run --release --locked
@@ -10,7 +10,7 @@ cargo build --release --locked
 cargo test --locked --workspace
 ```
 
-Build artifacts are written to `target/`, which is ignored by Git. Release executables are `target/release/convertcraft` or `target/release/convertcraft.exe`. Windows release builds use the Windows GUI subsystem, so no console window is opened for the main application.
+Build artifacts are written to `target/`, which is ignored by Git. Release executables are `target/release/convertly` or `target/release/convertly.exe`. Windows release builds use the Windows GUI subsystem, so no console window is opened for the main application.
 
 The source includes Windows, macOS, and Unix file-manager integration. The README lists each platform's build dependencies, and CI tests on Windows, macOS, and Linux (see [Continuous integration](#continuous-integration)).
 
@@ -22,13 +22,13 @@ The source includes Windows, macOS, and Unix file-manager integration. The READM
 - `src/theme.rs`: the light visual style: color palette, global egui style, card frames, and the tinted/primary button and pill helpers. Use its colors instead of hard-coding new ones.
 - `src/converter.rs`: extension/category detection, target defaults, image/data/media backends, and unit tests.
 - `src/output.rs`: batch input identity protection, destination planning, staged output publication, and filesystem regression tests.
-- `crates/file-id/`: `convertcraft-file-id`, a small crate that safely wraps the two file-identity calls std does not expose: `GetFileInformationByHandleEx` with `FileIdInfo` on Windows and the `FS_IOC_GETVERSION` ioctl on Linux. It holds the project's only `unsafe` code, so the application crate can forbid it.
-- `scripts/bundle-macos.sh`: builds `target/release/ConvertCraft.app` on macOS: the release binary, an `.icns` icon generated from `logo.png` with `sips` and `iconutil`, and `Info.plist` (version from `Cargo.toml`), ad-hoc signed with `codesign`. It needs only the tools that ship with macOS.
+- `crates/file-id/`: `convertly-file-id`, a small crate that safely wraps the two file-identity calls std does not expose: `GetFileInformationByHandleEx` with `FileIdInfo` on Windows and the `FS_IOC_GETVERSION` ioctl on Linux. It holds the project's only `unsafe` code, so the application crate can forbid it.
+- `scripts/bundle-macos.sh`: builds `target/release/Convertly.app` on macOS: the release binary, an `.icns` icon generated from `logo.png` with `sips` and `iconutil`, and `Info.plist` (version from `Cargo.toml`), ad-hoc signed with `codesign`. It needs only the tools that ship with macOS.
 - `assets/screenshots/`: the README screenshot (`main-window.png`, captured at 2× from a real batch). It is not embedded in the application.
 - `assets/logos/`: transparent logo (`logo.png`) and light/dark previews (`logo-light.png`, `logo-dark.png`). Only `logo.png` is embedded and shared by the window icon, app header, empty queue, and README. The UI texture is uploaded once at startup and retained by `App`.
 - `docs/`: user-facing behavior and developer reference.
 
-The project is a binary crate with internal `converter` and `output` modules, plus the `convertcraft-file-id` helper crate in the same workspace. It does not expose a library API, HTTP server, or conversion CLI.
+The project is a binary crate with internal `converter` and `output` modules, plus the `convertly-file-id` helper crate in the same workspace. It does not expose a library API, HTTP server, or conversion CLI.
 
 ## Dependencies
 
@@ -37,7 +37,7 @@ The project is a binary crate with internal `converter` and `output` modules, pl
 - `image`: image decoding, normalization, resizing, and encoding.
 - `serde_json`, `serde-saphyr`, `toml`, `csv`: structured data parsing and serialization.
 - `anyhow`: backend errors with context.
-- `tempfile`: owned staging files/directories. `convertcraft-file-id` (Windows and Linux) and `libc` (Unix): file identity keys and non-blocking source opens.
+- `tempfile`: owned staging files/directories. `convertly-file-id` (Windows and Linux) and `libc` (Unix): file identity keys and non-blocking source opens.
 - Standard-library threads, channels, locks, and subprocesses: job execution and FFmpeg integration.
 
 ## Conversion lifecycle
@@ -96,16 +96,16 @@ Tests live in `src/converter.rs` and `src/output.rs`:
 - `media_via_ffmpeg`: generates a one-second video/audio fixture, converts every video target, then converts extracted WAV audio to every audio target.
 - Backend regressions verify sentinel preservation on malformed data/media and unsupported JPEG dimensions, successful replacement, cross-format batches, and propagation of buffered JPEG write errors.
 
-The media tests return early if FFmpeg is unavailable, so a passing `cargo test` alone does not prove media conversions ran. Set `CONVERTCRAFT_REQUIRE_FFMPEG=1` to make them fail instead of skipping. When FFmpeg is available, its build must include the required encoders and `lavfi` test sources.
+The media tests return early if FFmpeg is unavailable, so a passing `cargo test` alone does not prove media conversions ran. Set `CONVERTLY_REQUIRE_FFMPEG=1` to make them fail instead of skipping. When FFmpeg is available, its build must include the required encoders and `lavfi` test sources.
 
-Each test owns a unique temporary directory that is cleaned up on completion. There are no automated UI tests, exhaustive malformed-input tests, or exhaustive data-fidelity checks. Platform behavior must be tested on the respective operating systems. On Windows, symlink tests print a skip diagnostic if Developer Mode/symlink privilege is unavailable; set `CONVERTCRAFT_REQUIRE_SYMLINKS=1` to make that a failure.
+Each test owns a unique temporary directory that is cleaned up on completion. There are no automated UI tests, exhaustive malformed-input tests, or exhaustive data-fidelity checks. Platform behavior must be tested on the respective operating systems. On Windows, symlink tests print a skip diagnostic if Developer Mode/symlink privilege is unavailable; set `CONVERTLY_REQUIRE_SYMLINKS=1` to make that a failure.
 
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on pushes to `master` and on pull requests:
 
 - `cargo fmt --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` on Linux.
-- `cargo test --locked --workspace` on Linux, Windows, and macOS with FFmpeg installed and both `CONVERTCRAFT_REQUIRE_*` variables set, so media and symlink tests cannot skip silently. The macOS job also builds `ConvertCraft.app` with `scripts/bundle-macos.sh` and verifies its signature.
+- `cargo test --locked --workspace` on Linux, Windows, and macOS with FFmpeg installed and both `CONVERTLY_REQUIRE_*` variables set, so media and symlink tests cannot skip silently. The macOS job also builds `Convertly.app` with `scripts/bundle-macos.sh` and verifies its signature.
 - `cargo deny check` using [`deny.toml`](../deny.toml): RustSec advisories, license allowlist, crates.io-only sources. Each ignored advisory names its reason.
 
 The application crate root declares `#![forbid(unsafe_code)]`; the only `unsafe` code is the documented Win32 call and Linux ioctl in `crates/file-id`.

@@ -1,4 +1,4 @@
-# ConvertCraft — Rust security and correctness audit
+# Convertly — Rust security and correctness audit
 
 **Date:** 2026-10-21 · **Revision:** `dc73167` (`master`, clean tree) · **Scope:** the whole repository (one binary crate, 3 source files, 1,664 lines)
 
@@ -24,7 +24,7 @@ Tooling: `cargo check`, `clippy` (pedantic plus restriction lints), `cargo test`
 
 ## 2. Assumptions (please correct)
 
-**What it is.** ConvertCraft is a native desktop GUI (eframe/egui) batch converter. It converts **images** (decoded and encoded in-process by the `image` crate), **structured data** (JSON/YAML/TOML/CSV through a `serde_json::Value`), and **audio/video** (by spawning an external `ffmpeg` found on `PATH`). The README tells users to build from source with `cargo build --release --locked`; there are no binary releases. There is no library target, no CLI mode, no network listener, no plugins, no persisted settings, and no CI configuration in the repo.
+**What it is.** Convertly is a native desktop GUI (eframe/egui) batch converter. It converts **images** (decoded and encoded in-process by the `image` crate), **structured data** (JSON/YAML/TOML/CSV through a `serde_json::Value`), and **audio/video** (by spawning an external `ffmpeg` found on `PATH`). The README tells users to build from source with `cargo build --release --locked`; there are no binary releases. There is no library target, no CLI mode, no network listener, no plugins, no persisted settings, and no CI configuration in the repo.
 
 **Entry points.**
 - `src/main.rs:16` `main`: an embedded logo, then `App::new`, which **runs `ffmpeg -version` synchronously at startup** (`main.rs:92`).
@@ -60,7 +60,7 @@ Host: Windows 11 x86_64-pc-windows-msvc · `rustc 1.97.1` / `cargo 1.97.1` · ni
 | `cargo test --all-features` | ✅ 20 passed / 0 failed | The FFmpeg tests really ran, because FFmpeg is installed. Symlink tests really ran (run with `--nocapture`, no skip diagnostic printed). |
 | `cargo audit` | ❌ exit 1 | 2 vulnerabilities (`quick-xml 0.30.0`: RUSTSEC-2026-0194, -0195), 9 unmaintained warnings. See F-11. |
 | `cargo deny check` | ❌ exit 5 | `advisories FAILED, bans ok, licenses FAILED, sources ok`. **No `deny.toml`**, so the default empty license allowlist produces 444 `rejected` errors. 42 duplicate-version warnings. No git sources. |
-| `cargo geiger` | ❌ exit 1 | Built everything, then failed with `Io(NotFound) "D:\Github\ConvertCraft\src\lib.rs"`: geiger expects a lib target. It also logged ~85 "Failed to match package" lines. It produced no counts. |
+| `cargo geiger` | ❌ exit 1 | Built everything, then failed with `Io(NotFound) "D:\Github\Convertly\src\lib.rs"`: geiger expects a lib target. It also logged ~85 "Failed to match package" lines. It produced no counts. |
 | `rg '\bunsafe\b\|extern "C"\|repr(C)\|transmute\|from_raw_parts\|MaybeUninit\|impl (Send\|Sync)\|\*const\|\*mut\|impl Drop' src` | 0 matches | The first-party unsafe inventory is empty (§6). There is no `build.rs` and no `#![forbid(unsafe_code)]`. |
 | `cargo +nightly miri test jpeg_flush_error_is_returned` | ✅ 1 passed | In-memory JPEG encode through `image` + `BufWriter`. The other in-crate tests use the Windows filesystem, which Miri doesn't support here. |
 | `cargo +nightly miri test` (harness `miri_parsers`) | ✅ 2 passed | `serde_yaml` (anchors, aliases, undefined/cyclic alias, malformed input, duplicate keys, complex keys), `serde_json`, `toml`, `csv` inputs. No UB reported. This is a small sample, not proof. |
@@ -84,8 +84,8 @@ Host: Windows 11 x86_64-pc-windows-msvc · `rustc 1.97.1` / `cargo 1.97.1` · ni
 `…\scratchpad\harness\` is a crate that copies the repo's `Cargo.lock` and includes the real modules:
 
 ```rust
-#[path = "D:/Github/ConvertCraft/src/output.rs"]    mod output;
-#[path = "D:/Github/ConvertCraft/src/converter.rs"] mod converter;
+#[path = "D:/Github/Convertly/src/output.rs"]    mod output;
+#[path = "D:/Github/Convertly/src/converter.rs"] mod converter;
 fn conv(input: &Path, dir: &Path, cat: Category, target: &str) -> anyhow::Result<PathBuf> {
     let mut planner = OutputPlanner::new([input])?;
     let plan = planner.plan(input, Some(dir), target, false)?;
@@ -156,7 +156,7 @@ fn add_path(&mut self, path: PathBuf) {
 
 It is called synchronously from the egui `update` handlers: the dialogs at `main.rs:253-259, 343-345` and drag-and-drop at `main.rs:475`.
 
-**Trigger.** An attacker ships a folder (tarball, git repo, network share, or USB stick) containing directory links back to an ancestor: `a -> .`, `b -> .`. The user drags it into ConvertCraft.
+**Trigger.** An attacker ships a folder (tarball, git repo, network share, or USB stick) containing directory links back to an ancestor: `a -> .`, `b -> .`. The user drags it into Convertly.
 
 **Reproduction (executed).** Fixture: `loop\one.json`, `loop\a` and `loop\b` both junctions to `loop` (`mklink /J`, no admin needed). The replica of the traversal above, capped at 5 s:
 
@@ -379,7 +379,7 @@ planner error: cannot resolve source: …\b.json: Das System kann die angegebene
 - A panic anywhere in a decoder, encoder, or parser ends that worker after `Msg::Started` was sent, so the row stays **Running** forever. When all senders drop, `poll` only sets `rx = None` (`main.rs:222-224`).
 - If all 4 workers panic, the jobs still queued never run, and the progress bar never reaches `total`.
 - Release builds use `windows_subsystem = "windows"`, so the panic message goes nowhere.
-- When the window closes, `main` returns and the process exits without joining workers. Destructors in those threads don't run, leaving `.convertcraft-XXXX` staging directories (with partial data) in the user's folders.
+- When the window closes, `main` returns and the process exits without joining workers. Destructors in those threads don't run, leaving `.convertly-XXXX` staging directories (with partial data) in the user's folders.
 - `ffmpeg` children (`converter.rs:371-376`) are not in a job object or process group, so on Windows they keep running to completion after the GUI exits.
 
 No concrete panicking input was found in the locked decoders during this review. The panic trigger is **Plausible**; the missing handling is **Confirmed**. The project documents this (`docs/development.md:61, 75`).
@@ -438,7 +438,7 @@ Check `-format_whitelist` behaviour against the FFmpeg versions you support befo
 - `Command::new("explorer")` (`main.rs:514`) runs on clicking "Done".
 - Rust std on Windows searches the child's PATH, then the **directory of the current executable**, then System32/Windows, then the parent's PATH (`library/std/src/sys/process/windows.rs`, `search_paths`, comments "1. Child paths … 2. Application path … 3 & 4. System paths").
 
-**Scenario.** Someone copies `convertcraft.exe` to a shared or download folder; there are no official binaries, but users share builds. An `ffmpeg.exe` placed in the same folder runs with the user's privileges as soon as ConvertCraft starts, and an `explorer.exe` there runs on the first "Done" click. When the exe stays in `target/release/` as the README describes, the precondition is unrealistic. That's why this is Low. It's the same class as Windows DLL search-order planting, which affects most executables run from Downloads.
+**Scenario.** Someone copies `convertly.exe` to a shared or download folder; there are no official binaries, but users share builds. An `ffmpeg.exe` placed in the same folder runs with the user's privileges as soon as Convertly starts, and an `explorer.exe` there runs on the first "Done" click. When the exe stays in `target/release/` as the README describes, the precondition is unrealistic. That's why this is Low. It's the same class as Windows DLL search-order planting, which affects most executables run from Downloads.
 
 **Fix sketch.** Launch `explorer` by absolute path (`%SystemRoot%\explorer.exe`). Resolve `ffmpeg` explicitly from `PATH`, excluding the exe directory, or from a user-configured path. Show the resolved path in the header tooltip.
 

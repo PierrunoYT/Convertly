@@ -1457,7 +1457,7 @@ mod tests {
     #[test]
     fn avif_inputs_decode_through_ffmpeg() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1862,7 +1862,7 @@ mod tests {
     #[test]
     fn failed_ffmpeg_conversion_preserves_existing_output() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             eprintln!("skipping FFmpeg failure test: ffmpeg is unavailable");
             return;
         }
@@ -1961,7 +1961,7 @@ mod tests {
     #[test]
     fn every_media_input_extension_passes_the_demuxer_whitelist() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1985,7 +1985,7 @@ mod tests {
     #[test]
     fn playlists_disguised_as_media_are_rejected() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -2011,7 +2011,7 @@ mod tests {
     #[test]
     fn cancelling_stops_ffmpeg_and_publishes_nothing() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -2053,7 +2053,7 @@ mod tests {
     #[test]
     fn media_via_ffmpeg() {
         if ffmpeg_path().is_none() {
-            require_unset("CONVERTCRAFT_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
             return;
         }
         let dir = tempfile::tempdir().unwrap();

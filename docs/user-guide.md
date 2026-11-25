@@ -8,9 +8,9 @@ Install a current stable Rust toolchain and native build tools, then run from th
 cargo run --release --locked
 ```
 
-The package uses Rust edition 2024, requiring at least Rust 1.85; dependencies may impose additional toolchain or platform requirements. ConvertCraft runs on Windows, macOS, and Linux (X11 and Wayland); see the [README](../README.md#getting-started) for each platform's build dependencies. On macOS, `scripts/bundle-macos.sh` builds a double-clickable `ConvertCraft.app`.
+The package uses Rust edition 2024, requiring at least Rust 1.85; dependencies may impose additional toolchain or platform requirements. Convertly runs on Windows, macOS, and Linux (X11 and Wayland); see the [README](../README.md#getting-started) for each platform's build dependencies. On macOS, `scripts/bundle-macos.sh` builds a double-clickable `Convertly.app`.
 
-For audio/video support, install FFmpeg with the codecs listed in the [format reference](formats.md), add its executable directory to `PATH`, and verify `ffmpeg -version`. On macOS, a Homebrew FFmpeg (`brew install ffmpeg`) is found even when ConvertCraft is opened from Finder; build the app with `scripts/bundle-macos.sh`. The header shows an **ffmpeg ✔** or **ffmpeg missing** badge. This check happens once at startup, so restart after installing FFmpeg or changing the launch environment.
+For audio/video support, install FFmpeg with the codecs listed in the [format reference](formats.md), add its executable directory to `PATH`, and verify `ffmpeg -version`. On macOS, a Homebrew FFmpeg (`brew install ffmpeg`) is found even when Convertly is opened from Finder; build the app with `scripts/bundle-macos.sh`. The header shows an **ffmpeg ✔** or **ffmpeg missing** badge. This check happens once at startup, so restart after installing FFmpeg or changing the launch environment.
 
 ## Add files and folders
 
@@ -63,9 +63,9 @@ To reconvert a completed source, remove its row and add it again. Changing a com
 
 ### FFmpeg is missing or an encoder is unavailable
 
-Run `ffmpeg -version` in the launch environment and restart ConvertCraft. A successful availability check does not guarantee that codecs such as `libx264`, `libvpx-vp9`, `libmp3lame`, `libvorbis`, or `libopus` are installed. Inspect `ffmpeg -encoders` if conversion reports a missing encoder. Audio extraction also requires an audio stream in the source.
+Run `ffmpeg -version` in the launch environment and restart Convertly. A successful availability check does not guarantee that codecs such as `libx264`, `libvpx-vp9`, `libmp3lame`, `libvorbis`, or `libopus` are installed. Inspect `ffmpeg -encoders` if conversion reports a missing encoder. Audio extraction also requires an audio stream in the source.
 
-On macOS, Homebrew's `ffmpeg` formula has no `libvorbis`, so OGG output fails. Install `ffmpeg-full`, which is keg-only, and launch ConvertCraft from a terminal with `$(brew --prefix ffmpeg-full)/bin` first on `PATH`; see the [README](../README.md#macos).
+On macOS, Homebrew's `ffmpeg` formula has no `libvorbis`, so OGG output fails. Install `ffmpeg-full`, which is keg-only, and launch Convertly from a terminal with `$(brew --prefix ffmpeg-full)/bin` first on `PATH`; see the [README](../README.md#macos).
 
 ### File dialogs do not open on Linux
 
@@ -75,7 +75,7 @@ The file and folder pickers use the XDG desktop portal and fall back to `zenity`
 
 Category selection uses the filename extension, not content inspection. Check the [recognized extensions](formats.md) and make sure the contents match a supported format. Renaming an extension alone does not convert a file.
 
-Images are decoded according to their contents. `unsupported image format` means the file is really a format ConvertCraft does not read. `image is too large to convert` means it exceeds the 100-megapixel limit. `AVIF input needs FFmpeg` means FFmpeg was not found; AVIF is the one image format decoded through FFmpeg, and `cannot decode AVIF` means FFmpeg could not read the file or lacks an AV1 decoder.
+Images are decoded according to their contents. `unsupported image format` means the file is really a format Convertly does not read. `image is too large to convert` means it exceeds the 100-megapixel limit. `AVIF input needs FFmpeg` means FFmpeg was not found; AVIF is the one image format decoded through FFmpeg, and `cannot decode AVIF` means FFmpeg could not read the file or lacks an AV1 decoder.
 
 ### TOML or CSV conversion fails or changes values
 
@@ -83,7 +83,7 @@ TOML cannot represent null values. CSV output requires an object or an array of 
 
 ### Output cannot be written
 
-Check destination permissions, available space, and whether another application has locked the output. Directory creation and write/flush errors are reported. Failed conversions clean up their staging files rather than deleting or truncating an existing destination. If the error says a destination appeared or changed, retry to replan the output name. Forced termination can leave a `.convertcraft-*` staging directory in the destination folder.
+Check destination permissions, available space, and whether another application has locked the output. Directory creation and write/flush errors are reported. Failed conversions clean up their staging files rather than deleting or truncating an existing destination. If the error says a destination appeared or changed, retry to replan the output name. Forced termination can leave a `.convertly-*` staging directory in the destination folder.
 
 ### An animation becomes a still image
 

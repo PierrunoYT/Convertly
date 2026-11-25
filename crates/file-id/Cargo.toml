@@ -1,8 +1,8 @@
 [package]
-name = "convertcraft-file-id"
+name = "convertly-file-id"
 version = "0.1.0"
 edition = "2024"
-description = "Safe wrappers for the Windows 128-bit file ID and the Linux inode generation, used by ConvertCraft"
+description = "Safe wrappers for the Windows 128-bit file ID and the Linux inode generation, used by Convertly"
 license = "GPL-3.0-only"
 publish = false
 

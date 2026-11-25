@@ -24,7 +24,7 @@ ignore = [
 ]
 
 [licenses]
-# Licenses compatible with distributing ConvertCraft under GPL-3.0-only.
+# Licenses compatible with distributing Convertly under GPL-3.0-only.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -40,8 +40,8 @@ allow = [
 ]
 confidence-threshold = 0.93
 exceptions = [
-    { allow = ["GPL-3.0-only"], crate = "convertcraft" },
-    { allow = ["GPL-3.0-only"], crate = "convertcraft-file-id" },
+    { allow = ["GPL-3.0-only"], crate = "convertly" },
+    { allow = ["GPL-3.0-only"], crate = "convertly-file-id" },
     # Bundled UI font files (data, not linked code).
     { allow = ["OFL-1.1", "Ubuntu-font-1.0"], crate = "epaint_default_fonts" },
 ]

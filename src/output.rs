@@ -62,7 +62,7 @@ impl FileKey {
     /// existing files there are never replaced and identity checks fail safe.
     #[cfg(windows)]
     fn from_handle(file: &File) -> Option<Self> {
-        let id = convertcraft_file_id::file_id(file).ok()?;
+        let id = convertly_file_id::file_id(file).ok()?;
         Self::new(id.volume, id.id, 0)
     }
 
@@ -102,7 +102,7 @@ impl FileKey {
         #[cfg(unix)]
         {
             #[cfg(target_os = "linux")]
-            let generation = convertcraft_file_id::generation(file).unwrap_or(0);
+            let generation = convertly_file_id::generation(file).unwrap_or(0);
             #[cfg(not(target_os = "linux"))]
             let generation = 0;
             Ok(Self::from_metadata(&file.metadata()?, generation))
@@ -305,7 +305,7 @@ impl OutputPlan {
     pub fn begin(self) -> Result<StagedOutput> {
         self.check_directory()?;
         let directory = tempfile::Builder::new()
-            .prefix(".convertcraft-")
+            .prefix(".convertly-")
             .tempdir_in(parent_directory(&self.path))
             .context("cannot create staging directory")?;
         // FFmpeg infers its muxer from this suffix. The actual file stays open for
@@ -755,8 +755,8 @@ mod tests {
             if error.raw_os_error() == Some(1314) {
                 // CI sets this so a missing privilege fails instead of skipping.
                 assert!(
-                    std::env::var_os("CONVERTCRAFT_REQUIRE_SYMLINKS").is_none(),
-                    "CONVERTCRAFT_REQUIRE_SYMLINKS is set but symlink creation is not permitted"
+                    std::env::var_os("CONVERTLY_REQUIRE_SYMLINKS").is_none(),
+                    "CONVERTLY_REQUIRE_SYMLINKS is set but symlink creation is not permitted"
                 );
                 eprintln!("symlink test requires Windows Developer Mode or symlink privilege");
                 return false;

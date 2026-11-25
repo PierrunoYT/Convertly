@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build ConvertCraft.app on macOS: the release binary, an icon generated from
+# Build Convertly.app on macOS: the release binary, an icon generated from
 # assets/logos/logo.png, and Info.plist, ad-hoc signed. Output:
-# target/release/ConvertCraft.app (under $CARGO_TARGET_DIR when set).
+# target/release/Convertly.app (under $CARGO_TARGET_DIR when set).
 set -eu
 
 if [ "$(uname -s)" != Darwin ]; then
@@ -13,23 +13,23 @@ cd "$(dirname "$0")/.."
 cargo build --release --locked
 
 release="${CARGO_TARGET_DIR:-target}/release"
-app="$release/ConvertCraft.app"
+app="$release/Convertly.app"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$release/convertcraft" "$app/Contents/MacOS/convertcraft"
+cp "$release/convertly" "$app/Contents/MacOS/convertly"
 
-iconset="$work/ConvertCraft.iconset"
+iconset="$work/Convertly.iconset"
 mkdir "$iconset"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" assets/logos/logo.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
     sips -z "$double" "$double" assets/logos/logo.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-iconutil --convert icns "$iconset" --output "$app/Contents/Resources/ConvertCraft.icns"
+iconutil --convert icns "$iconset" --output "$app/Contents/Resources/Convertly.icns"
 
 cat >"$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -39,17 +39,17 @@ cat >"$app/Contents/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>ConvertCraft</string>
+    <string>Convertly</string>
     <key>CFBundleExecutable</key>
-    <string>convertcraft</string>
+    <string>convertly</string>
     <key>CFBundleIconFile</key>
-    <string>ConvertCraft</string>
+    <string>Convertly</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.pierrunoyt.convertcraft</string>
+    <string>io.github.pierrunoyt.convertly</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>ConvertCraft</string>
+    <string>Convertly</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

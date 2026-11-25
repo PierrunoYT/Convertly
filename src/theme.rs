@@ -1,4 +1,4 @@
-//! ConvertCraft's light visual style: palette, global egui style, and styled widgets.
+//! Convertly's light visual style: palette, global egui style, and styled widgets.
 
 use eframe::egui::{
     self, Button, Color32, CornerRadius, FontId, Frame, Margin, Response, RichText, Shadow, Stroke,

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use converter::{Category, Options};
 use eframe::egui::{self, Color32, RichText};
 
-const APP_NAME: &str = "ConvertCraft";
+const APP_NAME: &str = "Convertly";
 /// Import errors kept for the tooltip; the total is still counted.
 const MAX_REPORTED_ERRORS: usize = 50;
 /// How long closing the window waits for running jobs to stop.
@@ -240,7 +240,7 @@ impl App {
         });
         theme::apply(ctx);
         Self {
-            logo: ctx.load_texture("convertcraft-logo", logo, egui::TextureOptions::LINEAR),
+            logo: ctx.load_texture("convertly-logo", logo, egui::TextureOptions::LINEAR),
             files: Vec::new(),
             out_dir: None,
             opts: Options::default(),

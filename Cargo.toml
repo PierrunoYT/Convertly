@@ -1,9 +1,9 @@
 [package]
-name = "convertcraft"
+name = "convertly"
 version = "0.1.0"
 edition = "2024"
 description = "Local desktop batch converter for images, structured data, audio, and video"
-repository = "https://github.com/PierrunoYT/ConvertCraft"
+repository = "https://github.com/PierrunoYT/Convertly"
 license = "GPL-3.0-only"
 
 [workspace]
@@ -28,7 +28,7 @@ toml = "0.8"
 libc = "0.2"
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-convertcraft-file-id = { path = "crates/file-id", version = "0.1" }
+convertly-file-id = { path = "crates/file-id", version = "0.1" }
 
 [target.'cfg(windows)'.build-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }

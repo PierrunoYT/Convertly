@@ -742,11 +742,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "convertcraft"
+name = "convertly"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "convertcraft-file-id",
+ "convertly-file-id",
  "csv",
  "eframe",
  "egui",
@@ -762,7 +762,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "convertcraft-file-id"
+name = "convertly-file-id"
 version = "0.1.0"
 dependencies = [
  "libc",

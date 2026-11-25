@@ -11,8 +11,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # Fail instead of skipping when FFmpeg or symlink privilege is missing.
-  CONVERTCRAFT_REQUIRE_FFMPEG: "1"
-  CONVERTCRAFT_REQUIRE_SYMLINKS: "1"
+  CONVERTLY_REQUIRE_FFMPEG: "1"
+  CONVERTLY_REQUIRE_SYMLINKS: "1"
 
 jobs:
   lint:
@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/bundle-macos.sh
-          codesign --verify --strict target/release/ConvertCraft.app
+          codesign --verify --strict target/release/Convertly.app
 
   deny:
     runs-on: ubuntu-latest

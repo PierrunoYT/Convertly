@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="assets/logos/logo.png" alt="ConvertCraft — orange and blue conversion arrows forming a C" width="160" height="160">
+  <img src="assets/logos/logo.png" alt="Convertly — orange and blue conversion arrows forming a C" width="160" height="160">
 </p>
 
-<h1 align="center">ConvertCraft</h1>
+<h1 align="center">Convertly</h1>
 
 <p align="center"><strong>Your files. A new format. All on your desktop.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/PierrunoYT/ConvertCraft/actions/workflows/ci.yml"><img src="https://github.com/PierrunoYT/ConvertCraft/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI status"></a>
+  <a href="https://github.com/PierrunoYT/Convertly/actions/workflows/ci.yml"><img src="https://github.com/PierrunoYT/Convertly/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI status"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platforms: Windows, macOS, Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="License: GPL-3.0"></a>
 </p>
@@ -19,11 +19,11 @@
   <a href="docs/development.md">Development</a>
 </p>
 
-ConvertCraft is a native desktop batch converter for **images, structured data, audio, and video** on **Windows, macOS, and Linux**, built with Rust and egui/eframe. Files are processed locally without uploading them to a conversion service. Image and data conversion run in Rust; audio and video use your local FFmpeg installation.
+Convertly is a native desktop batch converter for **images, structured data, audio, and video** on **Windows, macOS, and Linux**, built with Rust and egui/eframe. Files are processed locally without uploading them to a conversion service. Image and data conversion run in Rust; audio and video use your local FFmpeg installation.
 
-ConvertCraft is one of the open-source desktop apps from [Pierruno](https://pierruno.dev/).
+Convertly is one of the open-source desktop apps from [Pierruno](https://pierruno.dev/).
 
-![ConvertCraft after converting a video, two data files, an audio file, and an image](assets/screenshots/main-window.png)
+![Convertly after converting a video, two data files, an audio file, and an image](assets/screenshots/main-window.png)
 
 ## What you can do
 
@@ -41,14 +41,14 @@ ConvertCraft is one of the open-source desktop apps from [Pierruno](https://pier
 
 - A current stable [Rust toolchain](https://rustup.rs/), including Cargo. The crate uses edition 2024; its dependencies may require a newer compiler than the edition's minimum.
 - Native build tools for your platform: MSVC tools on Windows, Xcode Command Line Tools on macOS, or a C/C++ toolchain and development libraries on Linux.
-- A graphical desktop to run the application. ConvertCraft is not a command-line converter or web app.
+- A graphical desktop to run the application. Convertly is not a command-line converter or web app.
 - **Optional:** [FFmpeg](https://ffmpeg.org/download.html) on `PATH` for audio, video, and AVIF input. Other images and structured data work without it.
 
 ### Build and launch
 
 ```sh
-git clone https://github.com/PierrunoYT/ConvertCraft.git
-cd ConvertCraft
+git clone https://github.com/PierrunoYT/Convertly.git
+cd Convertly
 cargo run --release --locked
 ```
 
@@ -58,11 +58,11 @@ To build without launching:
 cargo build --release --locked
 ```
 
-The executable is `target/release/convertcraft` on Linux/macOS or `target/release/convertcraft.exe` on Windows. The Cargo package and executable were previously named `transmute`; update any scripts or shortcuts that use the old name.
+The executable is `target/release/convertly` on Linux/macOS or `target/release/convertly.exe` on Windows. The Cargo package and executable were previously named `transmute`; update any scripts or shortcuts that use the old name.
 
 ### Windows
 
-Install the MSVC build tools (Visual Studio Build Tools with the C++ workload). The executable carries the ConvertCraft icon for Explorer, the taskbar, and shortcuts. For audio and video, add the directory containing `ffmpeg.exe` to `PATH`.
+Install the MSVC build tools (Visual Studio Build Tools with the C++ workload). The executable carries the Convertly icon for Explorer, the taskbar, and shortcuts. For audio and video, add the directory containing `ffmpeg.exe` to `PATH`.
 
 ### macOS
 
@@ -72,19 +72,19 @@ Install the Xcode Command Line Tools (`xcode-select --install`), then build a do
 scripts/bundle-macos.sh
 ```
 
-This builds the release binary and wraps it in `target/release/ConvertCraft.app` with the logo as its icon. Drag the app to `/Applications`, or open it from Finder. A Homebrew FFmpeg (`brew install ffmpeg`) is found even when the app is opened from Finder or the Dock. The bundle is ad-hoc signed, which is enough on the Mac that built it; a copy downloaded from elsewhere needs a Developer ID signature and notarization before Gatekeeper will open it.
+This builds the release binary and wraps it in `target/release/Convertly.app` with the logo as its icon. Drag the app to `/Applications`, or open it from Finder. A Homebrew FFmpeg (`brew install ffmpeg`) is found even when the app is opened from Finder or the Dock. The bundle is ad-hoc signed, which is enough on the Mac that built it; a copy downloaded from elsewhere needs a Developer ID signature and notarization before Gatekeeper will open it.
 
-Homebrew's `ffmpeg` formula has no Vorbis encoder, so OGG and OGV output fail with it. For those, run `brew install ffmpeg-full`. That formula is keg-only, so the app opened from Finder does not find it; start ConvertCraft from a terminal instead:
+Homebrew's `ffmpeg` formula has no Vorbis encoder, so OGG and OGV output fail with it. For those, run `brew install ffmpeg-full`. That formula is keg-only, so the app opened from Finder does not find it; start Convertly from a terminal instead:
 
 ```sh
-PATH="$(brew --prefix ffmpeg-full)/bin:$PATH" target/release/ConvertCraft.app/Contents/MacOS/convertcraft
+PATH="$(brew --prefix ffmpeg-full)/bin:$PATH" target/release/Convertly.app/Contents/MacOS/convertly
 ```
 
 ### Linux
 
-Build ConvertCraft on the distro you run it on: a binary built on a newer distro needs a newer glibc and will not start on an older one. Install a C compiler, the graphics and keyboard libraries, and FFmpeg, then build with Cargo as shown above. The windowing libraries are loaded when the app starts rather than linked, so no `-dev` packages are needed; if one is missing, the build succeeds but the app exits at launch naming the library (for example `libXcursor.so.1`).
+Build Convertly on the distro you run it on: a binary built on a newer distro needs a newer glibc and will not start on an older one. Install a C compiler, the graphics and keyboard libraries, and FFmpeg, then build with Cargo as shown above. The windowing libraries are loaded when the app starts rather than linked, so no `-dev` packages are needed; if one is missing, the build succeeds but the app exits at launch naming the library (for example `libXcursor.so.1`).
 
-These commands were tested by building and launching ConvertCraft in a clean container of each distro:
+These commands were tested by building and launching Convertly in a clean container of each distro:
 
 **Debian 12+ / Ubuntu 22.04+**
 
@@ -128,13 +128,13 @@ RUSTFLAGS="-C target-feature=-crt-static" cargo build --release --locked
 
 On musl, Rust links statically by default, and a static binary cannot load the windowing libraries ("Dynamic loading not supported"), so build with the flag above.
 
-The FFmpeg packages from Debian, Ubuntu, Arch, and Alpine include every encoder ConvertCraft uses. Other distros, NixOS, and ARM have not been tested.
+The FFmpeg packages from Debian, Ubuntu, Arch, and Alpine include every encoder Convertly uses. Other distros, NixOS, and ARM have not been tested.
 
-ConvertCraft runs natively on both X11 and Wayland. File pickers use the desktop's XDG portal service and fall back to `zenity` when no portal is available. If **Add files…** or **Add folder…** does nothing, install `xdg-desktop-portal` with the backend for your desktop, or install `zenity` (`sudo apt-get install zenity`).
+Convertly runs natively on both X11 and Wayland. File pickers use the desktop's XDG portal service and fall back to `zenity` when no portal is available. If **Add files…** or **Add folder…** does nothing, install `xdg-desktop-portal` with the backend for your desktop, or install `zenity` (`sudo apt-get install zenity`).
 
 ### Enable audio and video
 
-Install FFmpeg using your platform's package manager or an FFmpeg build, then check it in the same environment used to launch ConvertCraft:
+Install FFmpeg using your platform's package manager or an FFmpeg build, then check it in the same environment used to launch Convertly:
 
 ```sh
 ffmpeg -version
@@ -142,7 +142,7 @@ ffmpeg -version
 
 For example, use `sudo apt-get install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS with Homebrew. On Windows, add the directory containing `ffmpeg.exe` to `PATH`.
 
-The header shows **checking ffmpeg…** briefly, then **ffmpeg ✔** (hover for the path in use) or **ffmpeg missing**. Only absolute `PATH` entries are searched, never ConvertCraft's own folder. On macOS, Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` are also searched, because apps opened from Finder or the Dock do not get your shell's `PATH`. Restart ConvertCraft after installing FFmpeg or changing `PATH`: availability is checked at startup. Available encoders depend on your FFmpeg build.
+The header shows **checking ffmpeg…** briefly, then **ffmpeg ✔** (hover for the path in use) or **ffmpeg missing**. Only absolute `PATH` entries are searched, never Convertly's own folder. On macOS, Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` are also searched, because apps opened from Finder or the Dock do not get your shell's `PATH`. Restart Convertly after installing FFmpeg or changing `PATH`: availability is checked at startup. Available encoders depend on your FFmpeg build.
 
 ## Convert a batch
 
@@ -181,7 +181,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The existing tests exercise image targets, structured data round trips, output-path collisions, and media conversions. **The media test skips itself when FFmpeg is absent**; install it with the required encoders to exercise that path, or set `CONVERTCRAFT_REQUIRE_FFMPEG=1` to make a missing FFmpeg fail the test. CI runs formatting, Clippy, tests on Linux/Windows/macOS, and `cargo deny check` (see [development docs](docs/development.md#continuous-integration)).
+The existing tests exercise image targets, structured data round trips, output-path collisions, and media conversions. **The media test skips itself when FFmpeg is absent**; install it with the required encoders to exercise that path, or set `CONVERTLY_REQUIRE_FFMPEG=1` to make a missing FFmpeg fail the test. CI runs formatting, Clippy, tests on Linux/Windows/macOS, and `cargo deny check` (see [development docs](docs/development.md#continuous-integration)).
 
 | Path | Responsibility |
 | --- | --- |
@@ -190,14 +190,14 @@ The existing tests exercise image targets, structured data round trips, output-p
 | [`src/converter.rs`](src/converter.rs) | Format detection, conversion backends, and tests |
 | [`src/output.rs`](src/output.rs) | Output planning, batch input protection, and staged publication |
 | [`src/import.rs`](src/import.rs) | Bounded background folder scan for file and folder import |
-| [`scripts/bundle-macos.sh`](scripts/bundle-macos.sh) | Builds `ConvertCraft.app` on macOS |
+| [`scripts/bundle-macos.sh`](scripts/bundle-macos.sh) | Builds `Convertly.app` on macOS |
 | [`assets/screenshots/`](assets/screenshots/) | README screenshot of the main window |
 | [`assets/logos/`](assets/logos/) | Transparent logo (`logo.png`) and light/dark previews (`logo-light.png`, `logo-dark.png`) |
 | [`docs/`](docs/README.md) | User guide, format details, and architecture |
 
 The window title and in-app name use `APP_NAME` in `src/main.rs`. The embedded logo is decoded once at startup and reused for the native icon and UI texture; no external asset folder is needed beside the compiled executable.
 
-For implementation details and extension guidance, read [Development and architecture](docs/development.md). CI builds and tests ConvertCraft on Windows, macOS, and Linux and builds the macOS app bundle; the user interface itself has no automated tests.
+For implementation details and extension guidance, read [Development and architecture](docs/development.md). CI builds and tests Convertly on Windows, macOS, and Linux and builds the macOS app bundle; the user interface itself has no automated tests.
 
 ## Documentation and help
 
@@ -205,8 +205,8 @@ For implementation details and extension guidance, read [Development and archite
 - [Supported formats and conversion behavior](docs/formats.md)
 - [Development and architecture](docs/development.md)
 - [Changelog](CHANGELOG.md)
-- [Report an issue](https://github.com/PierrunoYT/ConvertCraft/issues) — include your OS, source/target formats, and the error text; use non-sensitive sample files when possible.
+- [Report an issue](https://github.com/PierrunoYT/Convertly/issues) — include your OS, source/target formats, and the error text; use non-sensitive sample files when possible.
 
 ## License
 
-ConvertCraft is licensed under the [GNU General Public License v3.0](LICENSE).
+Convertly is licensed under the [GNU General Public License v3.0](LICENSE).
