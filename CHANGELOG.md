@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- CSV output of an empty table (`[]`, `{"items": []}`, or objects without keys) now fails with a clear error instead of writing a blank header line.
 - Clicking **Done** for outputs with long non-ASCII paths now opens Explorer: the 260-character path limit is measured in UTF-16 units instead of UTF-8 bytes, and names that need the `\\?\` prefix (trailing dots or spaces) keep it. A file manager that cannot be started is now reported instead of ignored.
 - After a cancelled or interrupted batch, the footer counts the rows marked `cancelled` (or `conversion did not finish`) as finished, so it reads "N of N files" like the queue.
 - Queue rows no longer jump while scrolling: the virtualized list now measures rows with the same 4-point spacing it draws them with.

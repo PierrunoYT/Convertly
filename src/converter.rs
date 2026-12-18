@@ -1165,6 +1165,12 @@ fn write_csv(
         }
     }
 
+    // A header line with no fields would read back as one empty column.
+    ensure!(
+        !headers.is_empty(),
+        "CSV needs at least one column; the table is empty or its objects have no keys"
+    );
+
     // The formula guard can turn two keys into one header (`=a` and `'=a`), which
     // would make the CSV ambiguous and unreadable as input.
     let names: Vec<Cow<str>> = headers.iter().map(|h| csv_text(h, formula_guard)).collect();
@@ -2529,6 +2535,24 @@ mod tests {
                 "{name}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn empty_tables_have_no_csv_columns() {
+        let opts = Options::default();
+        for json in ["[]", r#"{"items": []}"#, "[{}, {}]"] {
+            let error = convert_text("empty.json", json, "csv", &opts).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("at least one column"),
+                "{error:#}"
+            );
+        }
+        // A header-only CSV has no rows, and its header names are not kept.
+        let json = convert_text("header.csv", "a,b\n", "json", &opts).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&json).unwrap(),
+            serde_json::json!([])
+        );
     }
 
     #[test]

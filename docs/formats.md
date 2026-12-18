@@ -98,6 +98,8 @@ The root must be one object or an array containing only objects. An object whose
 - Numbers and booleans use their JSON text representation.
 - Nested objects and arrays become JSON text inside a field, not flattened columns.
 
+A table with no columns (an empty array, `{"items": []}`, or objects without keys) fails with `CSV needs at least one column` instead of writing an empty header line. A header-only CSV input becomes an empty array, so its header names are not kept.
+
 Nested JSON text is not automatically parsed back into nested values when reading CSV. Empty strings, nulls, and missing values can become indistinguishable.
 
 **Safe CSV for spreadsheets** (on by default) prefixes headers and string cells that begin with `=`, `+`, `-`, `@`, tab, or carriage return with an apostrophe, so spreadsheet programs show them as text instead of evaluating them as formulas. Numbers are not changed. Turn the option off to write such values unmodified, for example when the CSV is consumed by another program rather than a spreadsheet. If prefixing would turn two keys into the same header (`=total` and `'=total`), the conversion fails instead of writing duplicate columns.
