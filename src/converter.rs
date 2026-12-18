@@ -1178,21 +1178,44 @@ fn ffmpeg_candidates(path_var: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
         .map(move |dir| dir.join(name))
 }
 
-fn locate_ffmpeg_in(path_var: &OsStr) -> Option<PathBuf> {
+fn locate_ffmpeg_in(path_var: &OsStr, timeout: Duration) -> Option<PathBuf> {
     ffmpeg_candidates(path_var).find(|candidate| {
-        candidate.is_file()
-            && ffmpeg_command(candidate)
-                .arg("-version")
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
+        candidate.is_file() && probe_succeeds(ffmpeg_command(candidate).arg("-version"), timeout)
     })
 }
 
 fn locate_ffmpeg() -> Option<PathBuf> {
-    locate_ffmpeg_in(&std::env::var_os("PATH").unwrap_or_default())
+    locate_ffmpeg_in(
+        &std::env::var_os("PATH").unwrap_or_default(),
+        FFMPEG_PROBE_TIMEOUT,
+    )
+}
+
+/// Longest a `-version` probe may run. A healthy FFmpeg answers in milliseconds;
+/// a broken wrapper must not leave detection (and **Convert**) waiting forever.
+const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Runs a short FFmpeg probe, stopping it after `timeout`.
+fn probe_succeeds(command: &mut Command, timeout: Duration) -> bool {
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(10)),
+            _ => {
+                kill_tree(&mut child);
+                return false;
+            }
+        }
+    }
 }
 
 /// Stop FFmpeg and anything it started. Package managers such as Chocolatey put a
@@ -1384,19 +1407,14 @@ fn convert_gif(
 fn abort_on_flags(ffmpeg: &Path) -> &'static str {
     static FLAGS: OnceLock<&'static str> = OnceLock::new();
     FLAGS.get_or_init(|| {
-        let supported = ffmpeg_command(ffmpeg)
-            .args([
-                "-hide_banner",
-                "-abort_on",
-                "empty_output_stream",
-                "-version",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        if supported {
+        let mut command = ffmpeg_command(ffmpeg);
+        command.args([
+            "-hide_banner",
+            "-abort_on",
+            "empty_output_stream",
+            "-version",
+        ]);
+        if probe_succeeds(&mut command, FFMPEG_PROBE_TIMEOUT) {
             "empty_output_stream"
         } else {
             "empty_output"
@@ -2631,7 +2649,29 @@ mod tests {
         };
         std::fs::write(dir.path().join(name), b"not an executable").unwrap();
         let path_var = std::env::join_paths([dir.path(), real_ffmpeg.parent().unwrap()]).unwrap();
-        assert_eq!(locate_ffmpeg_in(&path_var).as_deref(), Some(real_ffmpeg));
+        assert_eq!(
+            locate_ffmpeg_in(&path_var, FFMPEG_PROBE_TIMEOUT).as_deref(),
+            Some(real_ffmpeg)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffmpeg_lookup_skips_hanging_candidates() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(real_ffmpeg) = ffmpeg_path() else {
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("ffmpeg");
+        std::fs::write(&fake, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path_var = std::env::join_paths([dir.path(), real_ffmpeg.parent().unwrap()]).unwrap();
+        let started = Instant::now();
+        let found = locate_ffmpeg_in(&path_var, Duration::from_millis(500));
+        assert_eq!(found.as_deref(), Some(real_ffmpeg));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[cfg(target_os = "macos")]
