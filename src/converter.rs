@@ -481,6 +481,8 @@ fn encoder_layout(img: DynamicImage, target: &str) -> DynamicImage {
             (_, true) => DynamicImage::ImageRgba16(img.into_rgba16()),
         },
         "tiff" if gray && alpha => DynamicImage::ImageRgba8(img.into_rgba8()),
+        // The BMP encoder writes gray+alpha as an opaque grayscale palette.
+        "bmp" if alpha => DynamicImage::ImageRgba8(img.into_rgba8()),
         // GIF quantizes from RGBA.
         "gif" => DynamicImage::ImageRgba8(img.into_rgba8()),
         // QOI and AVIF encode RGB / RGBA; passing L8 to AvifEncoder would make it
@@ -1600,6 +1602,7 @@ mod tests {
                         Some(ColorType::Rgb8)
                     }
                     ("gray_alpha.png", "tga" | "pnm") => Some(ColorType::La8),
+                    ("gray_alpha.png", "bmp") => Some(ColorType::Rgba8),
                     _ => None,
                 };
                 if let Some(expected) = expected {

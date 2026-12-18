@@ -26,7 +26,7 @@ An EXIF orientation tag (set by cameras and phones for rotated shots) is applied
 - **TIFF, PNM:** keep 16-bit depth for 16-bit inputs (grayscale, RGB, or RGBA); 16-bit gray+alpha is stored as RGBA. TIFF also stores 8-bit gray+alpha as RGBA.
 - **PNM:** written as PAM (`P7`), which holds every channel layout including alpha. Tools that only read PBM/PGM/PPM may not open it.
 - **ICO:** fits the image within 256×256 (or the smaller **Shrink images to fit** limits) while preserving aspect ratio, using Lanczos3 filtering, and adds 48, 32, and 16 pixel versions when they are smaller, so Windows has a sharp icon for each view.
-- **BMP, TGA, WebP, PNM:** keep the input's channel layout at 8 bits (grayscale, gray+alpha, RGB, or RGBA); no alpha channel is added to opaque images.
+- **BMP, TGA, WebP, PNM:** keep the input's channel layout at 8 bits (grayscale, gray+alpha, RGB, or RGBA); no alpha channel is added to opaque images. BMP stores gray+alpha as RGBA, because its grayscale layout has no alpha.
 - **QOI:** RGB for opaque inputs, RGBA otherwise.
 - **GIF:** converts to 8-bit RGBA and quantizes to a 256-color palette.
 - **HDR:** 32-bit float RGB; alpha is dropped.
