@@ -1,6 +1,6 @@
 //! Batch input protection and transactional output publication.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
@@ -30,11 +30,11 @@ pub struct FileKey {
     /// Windows 128-bit file ID. The 64-bit `nFileIndex` is not unique on ReFS and may
     /// be zero or reused on network and FAT redirectors.
     index: u128,
-    /// Unix inode change time in nanoseconds (0 on Windows). Without an open handle an
-    /// inode number can be reused by a new file right after deletion. Kernels without
+    /// Unix inode change time, or the Windows last write time, in nanoseconds. It
+    /// changes when a file is edited in place. Without an open handle an inode number
+    /// can also be reused by a new file right after deletion; kernels without
     /// fine-grained timestamps can give the new file the same change time, so Linux
-    /// also keys on the inode generation; NTFS file IDs already carry a reuse sequence
-    /// number.
+    /// also keys on the inode generation. NTFS file IDs carry a reuse sequence number.
     changed: i64,
 }
 
@@ -79,7 +79,16 @@ impl FileKey {
     #[cfg(windows)]
     fn from_handle(file: &File) -> Option<Self> {
         let id = convertly_file_id::file_id(file).ok()?;
-        Self::new(id.volume, id.id, 0)
+        // Windows has no inode change time; the last write time reveals in-place edits.
+        let changed = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| {
+                i64::try_from(since.as_nanos()).unwrap_or(i64::MAX)
+            });
+        Self::new(id.volume, id.id, changed)
     }
 
     fn of_path(path: &Path) -> io::Result<Option<Self>> {
@@ -139,6 +148,9 @@ fn same_file(a: Option<FileKey>, b: Option<FileKey>) -> bool {
 struct ProtectedInputs {
     paths: HashSet<OsString>,
     files: HashSet<ObjectKey>,
+    /// Each source's identity when the batch started, by `path_key`, so a source
+    /// edited before its row is planned is still detected.
+    sources: HashMap<OsString, FileKey>,
     // Encoders run concurrently; serialize publication so filesystem aliases
     // missed by name folding are rechecked after the preceding commit.
     publication: Mutex<()>,
@@ -161,6 +173,7 @@ impl ProtectedInputs {
         ensure!(input.metadata()?.is_file(), "source is not a regular file");
         if let Some(key) = FileKey::of_path(input).context("cannot check source identity")? {
             self.files.insert(key.object());
+            self.sources.insert(path_key(input), key);
         }
         Ok(())
     }
@@ -242,7 +255,10 @@ impl OutputPlanner {
             !target.is_empty() && target.bytes().all(|byte| byte.is_ascii_alphanumeric()),
             "invalid output extension"
         );
-        let source = FileKey::of_path(input).context("cannot check source identity")?;
+        let source = match self.inputs.sources.get(&path_key(input)) {
+            Some(&key) => Some(key),
+            None => FileKey::of_path(input).context("cannot check source identity")?,
+        };
         let directory = out_dir.unwrap_or_else(|| parent_directory(input));
         fs::create_dir_all(directory).context("cannot create output directory")?;
         let directory = directory
@@ -403,6 +419,12 @@ impl StagedOutput {
 
     pub fn path(&self) -> &Path {
         self.file.path()
+    }
+
+    /// Checks that the source is still the file the batch started with. FFmpeg reads
+    /// the source by path, so this runs again after it finishes.
+    pub fn check_source(&self, input: &Path) -> Result<()> {
+        self.plan.open_source(input).map(drop)
     }
 
     pub fn commit(self) -> Result<PathBuf> {
@@ -627,6 +649,39 @@ mod tests {
         fs::rename(&input, &moved).unwrap();
         fs::write(&input, b"swapped").unwrap();
         let error = plan.open_source(&input).unwrap_err();
+        assert!(format!("{error:#}").contains("source changed"), "{error:#}");
+    }
+
+    #[test]
+    fn source_edited_in_place_is_detected() {
+        use std::io::{Seek, SeekFrom};
+        let edit = |path: &Path| {
+            // Give coarse file-system timestamps a chance to tick.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.seek(SeekFrom::Start(0)).unwrap();
+            file.write_all(b"EDITED").unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        fs::write(&input, b"original").unwrap();
+        // Edited after the batch started but before its row was planned.
+        let mut planner = protect_all([input.as_path()]);
+        edit(&input);
+        let plan = planner.plan(&input, None, "yaml", false).unwrap();
+        let error = plan.open_source(&input).unwrap_err();
+        assert!(format!("{error:#}").contains("source changed"), "{error:#}");
+
+        // Edited while converting (as FFmpeg reads by path).
+        let mut planner = protect_all([input.as_path()]);
+        let staged = planner
+            .plan(&input, None, "yaml", false)
+            .unwrap()
+            .begin()
+            .unwrap();
+        staged.check_source(&input).unwrap();
+        edit(&input);
+        let error = staged.check_source(&input).unwrap_err();
         assert!(format!("{error:#}").contains("source changed"), "{error:#}");
     }
 

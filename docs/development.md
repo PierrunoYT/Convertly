@@ -62,7 +62,7 @@ Linux file systems such as ext4 give a deleted file's inode number to the next n
 
 Windows identities use the 128-bit `FILE_ID_INFO` ID rather than the 64-bit `nFileIndex`, which is not unique on ReFS. SMB shares backed by NTFS pass the same 128-bit ID through. A file system that cannot report a 128-bit ID, or reports 0 (some network and FAT redirectors), gives an unknown identity. Checks then fail safe: an existing destination with unknown identity is never replaced (a numbered name is used instead), and an existing file of unknown identity is treated as a possible source.
 
-Before converting, `OutputPlan::open_source` opens the source once (non-blocking on Unix, so a FIFO cannot hang the worker), checks it is still a regular file with the planned identity, and the image/data backends read from that handle. FFmpeg reopens the path itself immediately after the same check. Directory creation failures are also reported.
+Before converting, `OutputPlan::open_source` opens the source once (non-blocking on Unix, so a FIFO cannot hang the worker), checks it is still a regular file with the planned identity, and the image/data backends read from that handle. FFmpeg reopens the path itself immediately after the same check, so `StagedOutput::check_source` repeats it once conversion finishes and before publication (for every backend). Source keys are captured once when the batch starts and reused when each row is planned; on Windows the key's change field is the last write time, so in-place edits are detected there too. Directory creation failures are also reported.
 
 ### Workers and UI updates
 

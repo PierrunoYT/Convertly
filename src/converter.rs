@@ -187,6 +187,9 @@ pub fn convert(
             convert_media(input, staged.path(), target, cancel)?;
         }
     }
+    // FFmpeg (media and AVIF) reads the source by path, so check that it was not
+    // edited or replaced while converting.
+    staged.check_source(input)?;
     staged.commit()
 }
 
