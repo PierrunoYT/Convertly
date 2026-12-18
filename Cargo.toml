@@ -12,6 +12,7 @@ members = ["crates/file-id"]
 [dependencies]
 anyhow = "1"
 csv = "1"
+csv-core = "0.1"
 # Keep the OpenGL (glow) renderer; eframe 0.37 switched its default to wgpu.
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 # Emoji glyphs used by the UI (➕ 📁 ✔ ✖) are no longer bundled by default.

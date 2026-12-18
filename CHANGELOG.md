@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Structured-data memory limits now match real allocations: objects and CSV rows are charged for their map storage, the TOML parser's own document is charged (about 96 bytes per input byte), CSV records with more than 16,384 fields are rejected before the `csv` reader stores them, and all data jobs share one 1.5 GiB budget instead of 768 MiB each.
 - Video-to-GIF conversion now runs palette generation and palette use as two FFmpeg passes. The single-pass filter graph buffered every frame until the palette was ready, so memory grew with video length (about 1 GiB for a two-minute 640×480 clip; two passes peak near 110 MiB).
 - AVIF inputs are now checked against the 100-megapixel limit from their declared dimensions before FFmpeg decodes them, FFmpeg gets `-max_pixels`, and the decode takes its share of the shared image memory budget, so large or concurrent AVIF jobs cannot exhaust memory.
 - Media conversions no longer publish empty, header-only, or heavily damaged output as successful: FFmpeg now fails when more than 10% of frames fail to decode or an output stream receives nothing, and the backend also rejects empty staged files. An existing destination is left untouched.

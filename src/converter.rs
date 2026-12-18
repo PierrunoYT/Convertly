@@ -180,7 +180,7 @@ pub fn convert(
                 cancel,
             )?
         }
-        Category::Data => convert_data(input, source, staged.file_mut(), target, opts)?,
+        Category::Data => convert_data(input, source, staged.file_mut(), target, opts, cancel)?,
         Category::Audio | Category::Video => {
             // FFmpeg reopens the path itself; the check above ran just before.
             drop(source);
@@ -539,6 +539,21 @@ const MAX_DATA_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_CSV_COLUMNS: usize = 16_384;
 /// Rough per-node cost of a `serde_json::Value`, charged on top of string bytes.
 const VALUE_NODE_BYTES: u64 = 64;
+/// One `BTreeMap` leaf node (11 keys and values plus bookkeeping), allocated by the
+/// first key of every object and every CSV row.
+const MAP_NODE_BYTES: u64 = (11 * (size_of::<String>() + size_of::<Value>()) + 16) as u64;
+/// Memory the `toml` parser uses per input byte, measured on dense arrays (about 75
+/// with `toml` 0.8). It builds its whole document before producing values.
+const TOML_PARSER_BYTES_PER_INPUT_BYTE: u64 = 96;
+/// Estimated memory shared by all concurrent data jobs: two documents at the limit.
+const DATA_MEMORY_BUDGET: u64 = 2 * MAX_DATA_VALUE_BYTES;
+/// A first parse reserves this much memory per input byte, at least
+/// `MIN_DATA_RESERVATION`. Documents that expand further are parsed again with the
+/// full `MAX_DATA_VALUE_BYTES` reserved, so ordinary files still run concurrently.
+const DATA_RESERVATION_PER_INPUT_BYTE: u64 = 128;
+const MIN_DATA_RESERVATION: u64 = 16 * 1024 * 1024;
+
+static DATA_MEMORY: MemoryBudget = MemoryBudget::new(DATA_MEMORY_BUDGET);
 
 fn convert_data(
     input: &Path,
@@ -546,6 +561,7 @@ fn convert_data(
     output: &mut File,
     target: &str,
     opts: &Options,
+    cancel: &AtomicBool,
 ) -> Result<()> {
     let mut text = String::new();
     source
@@ -559,27 +575,20 @@ fn convert_data(
     );
     // Strip a leading UTF-8 BOM (common in Excel-exported CSVs and Windows editors).
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let budget = ValueBudget::new(MAX_DATA_VALUE_BYTES);
-    let value: Value = match normalize_ext(&extension(input)) {
-        "json" => {
-            let mut de = serde_json::Deserializer::from_str(text);
-            let value = budget.seed().deserialize(&mut de).context("invalid JSON")?;
-            de.end().context("invalid JSON")?;
-            value
+    let extension = extension(input);
+    let kind = normalize_ext(&extension);
+    let first = (text.len() as u64)
+        .saturating_mul(DATA_RESERVATION_PER_INPUT_BYTE)
+        .clamp(MIN_DATA_RESERVATION, MAX_DATA_VALUE_BYTES);
+    let parsed = match parse_data(kind, text, first, cancel)? {
+        Some(parsed) => Some(parsed),
+        None if first < MAX_DATA_VALUE_BYTES => {
+            parse_data(kind, text, MAX_DATA_VALUE_BYTES, cancel)?
         }
-        "yaml" => {
-            serde_saphyr::with_deserializer_from_str_with_options(text, yaml_options(), |de| {
-                budget.seed().deserialize(de)
-            })
-            .context("invalid YAML")?
-        }
-        "toml" => budget
-            .seed()
-            .deserialize(toml::Deserializer::new(text))
-            .context("invalid TOML")?,
-        "csv" => read_csv(text, &budget)?,
-        other => bail!("unsupported data source: {other}"),
+        None => None,
     };
+    // The reservation is held until the output is written.
+    let (value, _memory) = parsed.ok_or_else(|| anyhow!(budget_exceeded()))?;
 
     // Stream into the staged file, refusing to write past the output limit.
     let mut writer = LimitedWriter {
@@ -609,6 +618,60 @@ fn convert_data(
     Ok(())
 }
 
+/// Parses `text` within `limit` bytes of estimated memory, reserved from the budget
+/// shared by all data jobs. `None` when the document needs more.
+fn parse_data(
+    kind: &str,
+    text: &str,
+    limit: u64,
+    cancel: &AtomicBool,
+) -> Result<Option<(Value, Reservation<'static>)>> {
+    let memory = DATA_MEMORY.reserve(limit, cancel)?;
+    let budget = ValueBudget::new(limit);
+    match parse_with(&budget, kind, text) {
+        Ok(value) => Ok(Some((value, memory))),
+        Err(_) if budget.exceeded.get() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn parse_with(budget: &ValueBudget, kind: &str, text: &str) -> Result<Value> {
+    match kind {
+        "json" => {
+            let mut de = serde_json::Deserializer::from_str(text);
+            budget
+                .seed()
+                .deserialize(&mut de)
+                .and_then(|value| de.end().map(|()| value))
+                .context("invalid JSON")
+        }
+        "yaml" => {
+            serde_saphyr::with_deserializer_from_str_with_options(text, yaml_options(), |de| {
+                budget.seed().deserialize(de)
+            })
+            .context("invalid YAML")
+        }
+        "toml" => budget
+            .charge_bytes(text.len() as u64 * TOML_PARSER_BYTES_PER_INPUT_BYTE)
+            .map_err(|message| anyhow!(message))
+            .and_then(|()| {
+                budget
+                    .seed()
+                    .deserialize(toml::Deserializer::new(text))
+                    .context("invalid TOML")
+            }),
+        "csv" => read_csv(text, budget),
+        other => bail!("unsupported data source: {other}"),
+    }
+}
+
+fn budget_exceeded() -> String {
+    format!(
+        "document expands beyond the {} MiB memory limit",
+        MAX_DATA_VALUE_BYTES >> 20
+    )
+}
+
 /// The parser's own defaults are sized for configuration files. Data files up to
 /// `MAX_DATA_INPUT_BYTES` may hold millions of nodes, and alias expansion is already
 /// charged to the `ValueBudget`, so only the structural limits are kept.
@@ -635,26 +698,39 @@ fn yaml_options() -> serde_saphyr::Options {
 /// Estimated memory charged while a document is built.
 struct ValueBudget {
     remaining: Cell<u64>,
+    /// Set once a charge failed, so callers can tell running out of memory from a
+    /// parse error that merely wraps the message.
+    exceeded: Cell<bool>,
 }
 
 impl ValueBudget {
     fn new(limit: u64) -> Self {
         Self {
             remaining: Cell::new(limit),
+            exceeded: Cell::new(false),
         }
     }
 
+    /// One value node plus `bytes` of string data.
     fn charge(&self, bytes: usize) -> std::result::Result<(), String> {
-        let cost = VALUE_NODE_BYTES.saturating_add(bytes as u64);
+        self.charge_bytes(VALUE_NODE_BYTES.saturating_add(bytes as u64))
+    }
+
+    /// One object node and its first map allocation.
+    fn charge_map(&self) -> std::result::Result<(), String> {
+        self.charge_bytes(VALUE_NODE_BYTES + MAP_NODE_BYTES)
+    }
+
+    fn charge_bytes(&self, cost: u64) -> std::result::Result<(), String> {
         match self.remaining.get().checked_sub(cost) {
             Some(rest) => {
                 self.remaining.set(rest);
                 Ok(())
             }
-            None => Err(format!(
-                "document expands beyond the {} MiB memory limit",
-                MAX_DATA_VALUE_BYTES >> 20
-            )),
+            None => {
+                self.exceeded.set(true);
+                Err(budget_exceeded())
+            }
         }
     }
 
@@ -746,7 +822,7 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        self.charge(0)?;
+        self.budget.charge_map().map_err(de::Error::custom)?;
         let mut object = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             self.charge(key.len())?;
@@ -760,7 +836,39 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
     }
 }
 
+/// Fails when any record has more than `MAX_CSV_COLUMNS` fields. The `csv` reader
+/// stores an offset per field before any limit can be checked, so a 64 MiB record
+/// of commas would otherwise allocate hundreds of MiB. Uses the same dialect as
+/// `csv::Reader::from_reader`.
+fn check_csv_columns(text: &str) -> Result<()> {
+    use csv_core::ReadFieldResult;
+    let mut reader = csv_core::Reader::new();
+    let mut input = text.as_bytes();
+    // Field contents are not needed; a full buffer just continues the field.
+    let mut discard = [0u8; 1024];
+    let mut fields = 0usize;
+    loop {
+        let (result, read, _) = reader.read_field(input, &mut discard);
+        input = &input[read..];
+        match result {
+            ReadFieldResult::InputEmpty | ReadFieldResult::OutputFull => {}
+            ReadFieldResult::Field { record_end } => {
+                fields += 1;
+                ensure!(
+                    fields <= MAX_CSV_COLUMNS,
+                    "CSV has more than {MAX_CSV_COLUMNS} columns"
+                );
+                if record_end {
+                    fields = 0;
+                }
+            }
+            ReadFieldResult::End => return Ok(()),
+        }
+    }
+}
+
 fn read_csv(text: &str, budget: &ValueBudget) -> Result<Value> {
+    check_csv_columns(text)?;
     let mut reader = csv::Reader::from_reader(text.as_bytes());
     let headers = reader.headers()?.clone();
     ensure!(
@@ -774,6 +882,7 @@ fn read_csv(text: &str, budget: &ValueBudget) -> Result<Value> {
     let mut rows = Vec::new();
     for record in reader.records() {
         let record = record?;
+        budget.charge_map().map_err(|message| anyhow!(message))?;
         let mut row = Map::new();
         for (header, field) in headers.iter().zip(record.iter()) {
             // Every row stores its own copy of each header name.
@@ -1913,6 +2022,66 @@ mod tests {
         // The same document fits a budget large enough for its ~4 MB expansion.
         let value = parse(ValueBudget::new(8 * 1024 * 1024)).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn csv_rows_are_charged_for_their_maps() {
+        // One tiny cell per row still allocates a map per row.
+        let rows = 1000;
+        let csv = format!("a\n{}", "1\n".repeat(rows));
+        let budget = ValueBudget::new(rows as u64 * MAP_NODE_BYTES);
+        let error = read_csv(&csv, &budget).unwrap_err();
+        assert!(format!("{error:#}").contains("memory limit"), "{error:#}");
+        assert!(budget.exceeded.get());
+        let budget = ValueBudget::new(rows as u64 * (MAP_NODE_BYTES + 4 * VALUE_NODE_BYTES));
+        assert_eq!(
+            read_csv(&csv, &budget).unwrap().as_array().unwrap().len(),
+            rows
+        );
+    }
+
+    #[test]
+    fn wide_csv_records_are_rejected_before_parsing() {
+        let wide = ",".repeat(MAX_CSV_COLUMNS);
+        for csv in [
+            format!("{wide}\n"),
+            format!("a\n{wide}\n"),
+            // A quoted comma is not a separator.
+            format!("a\n\"{wide}\"\n"),
+        ] {
+            let result = check_csv_columns(&csv);
+            assert_eq!(result.is_ok(), csv.contains('"'), "{result:?}");
+        }
+        let error = convert_text(
+            "wide.csv",
+            &format!("a\n{wide}\n"),
+            "json",
+            &Options::default(),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("columns"), "{error:#}");
+    }
+
+    #[test]
+    fn toml_parser_memory_is_charged() {
+        let toml = format!("a = [{}1]", "1,".repeat(1000));
+        let budget = ValueBudget::new(toml.len() as u64 * TOML_PARSER_BYTES_PER_INPUT_BYTE);
+        let error = parse_with(&budget, "toml", &toml);
+        assert!(error.is_err() && budget.exceeded.get());
+    }
+
+    #[test]
+    fn documents_beyond_the_first_reservation_are_parsed_again() {
+        // About 40 MiB of estimated memory from a 5 KiB file: more than the first
+        // reservation (16 MiB), well within the document limit.
+        let mut yaml = format!("s: &s {}\nl: &l [", "x".repeat(4096));
+        yaml.push_str(&vec!["*s"; 100].join(","));
+        yaml.push_str("]\nrefs: [");
+        yaml.push_str(&vec!["*l"; 100].join(","));
+        yaml.push_str("]\n");
+        let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["refs"].as_array().unwrap().len(), 100);
     }
 
     #[test]
