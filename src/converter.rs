@@ -917,17 +917,21 @@ fn ffmpeg_candidates(path_var: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
         .map(move |dir| dir.join(name))
 }
 
+fn locate_ffmpeg_in(path_var: &OsStr) -> Option<PathBuf> {
+    ffmpeg_candidates(path_var).find(|candidate| {
+        candidate.is_file()
+            && ffmpeg_command(candidate)
+                .arg("-version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+    })
+}
+
 fn locate_ffmpeg() -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let ffmpeg = ffmpeg_candidates(&path_var).find(|candidate| candidate.is_file())?;
-    let works = ffmpeg_command(&ffmpeg)
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    works.then_some(ffmpeg)
+    locate_ffmpeg_in(&std::env::var_os("PATH").unwrap_or_default())
 }
 
 /// Stop FFmpeg and anything it started. Package managers such as Chocolatey put a
@@ -1889,6 +1893,23 @@ mod tests {
         assert_eq!(candidates.len(), 1 + FALLBACK_FFMPEG_DIRS.len());
         assert!(candidates[0].starts_with(dir.path()));
         assert!(candidates.iter().all(|candidate| candidate.is_absolute()));
+    }
+
+    #[test]
+    fn ffmpeg_lookup_skips_unusable_candidates() {
+        let Some(real_ffmpeg) = ffmpeg_path() else {
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
+        std::fs::write(dir.path().join(name), b"not an executable").unwrap();
+        let path_var = std::env::join_paths([dir.path(), real_ffmpeg.parent().unwrap()]).unwrap();
+        assert_eq!(locate_ffmpeg_in(&path_var).as_deref(), Some(real_ffmpeg));
     }
 
     #[cfg(target_os = "macos")]
