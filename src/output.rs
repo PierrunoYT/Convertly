@@ -544,10 +544,18 @@ mod tests {
         let good = dir.path().join("good.json");
         let missing = dir.path().join("missing.json");
         let folder = dir.path().join("folder.json");
+        // Same stem as the missing source, so its JSON output would take that name.
+        let sibling = dir.path().join("missing.yaml");
         fs::write(&good, b"{}").unwrap();
+        fs::write(&sibling, b"{}").unwrap();
         fs::create_dir(&folder).unwrap();
         let (mut planner, errors) = OutputPlanner::new(
-            [missing.as_path(), good.as_path(), folder.as_path()],
+            [
+                missing.as_path(),
+                good.as_path(),
+                folder.as_path(),
+                sibling.as_path(),
+            ],
             [],
             Arc::default(),
         )
@@ -557,9 +565,9 @@ mod tests {
         assert!(format!("{:#}", errors[1].1).contains("not a regular file"));
         // The remaining row still plans and publishes.
         publish(planner.plan(&good, None, "yaml", false).unwrap(), b"ok").unwrap();
-        // A failed row's own name is still reserved.
-        let plan = planner.plan(&good, None, "json", false).unwrap();
-        assert_ne!(plan.path.file_name().unwrap(), "missing.json");
+        // A failed row's own name is still reserved, though no file exists there.
+        let plan = planner.plan(&sibling, None, "json", false).unwrap();
+        assert_eq!(plan.path.file_name().unwrap(), "missing (1).json");
     }
 
     #[test]
