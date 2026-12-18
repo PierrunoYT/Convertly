@@ -66,12 +66,12 @@ This changelog records the current implementation. `Cargo.toml` declares version
 - Radiance HDR image input and output. Float images become 16-bit when saved as PNG and are clipped without tone mapping in 8- and 16-bit formats.
 - `.jfif`, `.pam`, and `.apng` image inputs; APNG converts its first frame.
 - PNM image output, written as PAM (`P7`) and keeping 16-bit depth.
-- `scripts/bundle-macos.sh` builds a double-clickable `ConvertCraft.app` with the logo as its icon. On macOS, FFmpeg is also looked up in Homebrew's `/opt/homebrew/bin` and `/usr/local/bin`, so an app opened from Finder or the Dock finds a Homebrew FFmpeg despite launchd's minimal `PATH`.
+- `scripts/bundle-macos.sh` builds a double-clickable `Convertly.app` with the logo as its icon. On macOS, FFmpeg is also looked up in Homebrew's `/opt/homebrew/bin` and `/usr/local/bin`, so an app opened from Finder or the Dock finds a Homebrew FFmpeg despite launchd's minimal `PATH`.
 - **Cancel** button for running batches; FFmpeg jobs stop immediately (#22, #23).
 - CI workflow: rustfmt, Clippy with `-D warnings`, tests on Linux/Windows/macOS with FFmpeg, and `cargo deny check` with a committed `deny.toml` policy (#20).
 - `#![forbid(unsafe_code)]` at the crate root.
-- `CONVERTCRAFT_REQUIRE_FFMPEG` / `CONVERTCRAFT_REQUIRE_SYMLINKS` test switches that turn skipped media/symlink tests into failures.
-- ConvertCraft desktop interface built with egui/eframe.
+- `CONVERTLY_REQUIRE_FFMPEG` / `CONVERTLY_REQUIRE_SYMLINKS` test switches that turn skipped media/symlink tests into failures.
+- Convertly desktop interface built with egui/eframe.
 - GPL-3.0 license.
 - Supplied logo embedded as the window icon and displayed in the README.
 - Logo embedded as the Windows executable icon (Explorer, taskbar, shortcuts) via `build.rs`.
@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Docs now describe cancellation as implemented (image and data jobs stop at checkpoints), list every test module, and use the Convertly app and `CONVERTLY_*` names throughout the changelog.
 - CSV input keeps leading zeros as text only for integers, as documented; floats such as `00.5` and `01e3` now become numbers.
 - CSV output of an empty table (`[]`, `{"items": []}`, or objects without keys) now fails with a clear error instead of writing a blank header line.
 - Clicking **Done** for outputs with long non-ASCII paths now opens Explorer: the 260-character path limit is measured in UTF-16 units instead of UTF-8 bytes, and names that need the `\\?\` prefix (trailing dots or spaces) keep it. A file manager that cannot be started is now reported instead of ignored.
@@ -151,7 +152,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 - File systems that report no file ID are detected, and overwrite then uses a numbered name instead of replacing a file it cannot re-identify (#26).
 - Sources are opened once and re-identified before conversion, so a file or FIFO swapped in after planning is rejected instead of converted or blocking a worker (#27).
 - Images over 100 megapixels are rejected before decoding, and concurrent image jobs share a 1.5 GiB memory budget; a 260 KB PNG could previously drive one conversion to 1.35 GB of memory and a 1 GiB output (#14).
-- Only the advertised image input formats are decoded. The `image` crate is built without its EXR, HDR, DDS, farbfeld, and AVIF support, and files sniffed as other formats are rejected (#21).
+- Only the advertised image input formats are decoded; files sniffed as other formats are rejected (#21).
 - Data conversion is bounded: 64 MiB input limit, a 768 MiB estimated memory budget enforced while parsing (stops YAML alias and wide-CSV-header expansion), output streamed to disk with a 1 GiB limit, and at most 16,384 CSV columns. The CSV header union is no longer quadratic (#13).
 - CSV output neutralizes spreadsheet formulas by default (**Safe CSV for spreadsheets** option) (#15).
 - Duplicate JSON/YAML keys and CSV headers are rejected instead of silently keeping the last value; CSV integers with leading zeros or beyond 64 bits stay exact text instead of becoming rounded numbers (#28).
@@ -170,4 +171,4 @@ This changelog records the current implementation. `Cargo.toml` declares version
 - Image conversion uses a single decoded image rather than preserving animation.
 - Structured data conversion does not preserve comments, formatting, or every source-format type.
 - Output publication is pathname-based; hostile ancestor-directory replacement in the final check-to-rename interval is not fully isolated.
-- **Cancel** stops FFmpeg jobs immediately, but image and data jobs already running finish first.
+- **Cancel** stops FFmpeg jobs immediately; image and data jobs stop only at checkpoints (waiting for memory, and for images after decoding and resizing), so encoding or writing already under way finishes first.

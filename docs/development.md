@@ -72,7 +72,7 @@ Each worker sends `Started(index)` and `Finished(index, result)` through an MPSC
 
 `Status` transitions are normally `Pending` → `Running` → `Done(output)` or `Failed(error)`. Failed rows can be rescheduled; completed rows are locked against target changes and excluded from subsequent runs. Queue mutations are disabled during execution so message indices remain valid.
 
-Each batch has a cancel flag. **Cancel** sets it: planning stops between inputs and between output-name probes (a partly protected batch plans nothing), workers stop taking jobs, running FFmpeg processes are killed within about 100 ms, and image/data jobs already running finish normally. Rows that never finished are marked `cancelled` (or `conversion did not finish` if workers exited for another reason) when the channel disconnects. A panic inside a conversion is caught with `catch_unwind` and reported as that row's `internal error`. Closing the window cancels the batch and waits up to 5 seconds for workers, so FFmpeg is stopped and staging files are cleaned up; an image or data job still running after that may leave a staging directory behind. There are no per-file progress callbacks.
+Each batch has a cancel flag. **Cancel** sets it: planning stops between inputs and between output-name probes (a partly protected batch plans nothing), workers stop taking jobs, running FFmpeg processes are killed within about 100 ms, image jobs stop while waiting for the memory budget and after decoding and resizing, and data jobs stop while waiting for the memory budget; work past those checkpoints finishes. Rows that never finished are marked `cancelled` (or `conversion did not finish` if workers exited for another reason) when the channel disconnects. A panic inside a conversion is caught with `catch_unwind` and reported as that row's `internal error`. Closing the window cancels the batch and waits up to 5 seconds for workers, so FFmpeg is stopped and staging files are cleaned up; an image or data job still running after that may leave a staging directory behind. There are no per-file progress callbacks.
 
 ### Backend dispatch
 
@@ -90,9 +90,9 @@ These pathname-based checks are not a capability sandbox: an attacker able to re
 
 ## Tests
 
-Tests live in `src/converter.rs` and `src/output.rs`:
+Tests live in `src/converter.rs`, `src/output.rs`, `src/import.rs` (folder walking, links, limits, cancellation), `src/main.rs` (panic reporting, queue summary, Windows display paths), and `crates/file-id`:
 
-- `image_to_every_target`: generates a 300×200 RGBA image, converts it to every image target, and reopens each result.
+- `image_to_every_target`: generates a 300×200 RGBA image, converts it to every image target, and reopens each result (AVIF output, which has no built-in decoder, is checked by its `ftypavif` brand only).
 - `data_round_trips`: converts representative JSON rows to every data target and back, checking selected numeric/boolean values and accounting for the TOML `items` wrapper.
 - Filesystem regression tests cover late destination creation, competing publishers, batch source protection, case aliases, hard links, destination/directory replacement, staging cleanup, symbolic links, and aliased parent directories.
 - `media_via_ffmpeg`: generates a one-second video/audio fixture, converts every video target, then converts extracted WAV audio to every audio target.

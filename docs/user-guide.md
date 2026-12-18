@@ -57,7 +57,7 @@ The progress bar counts finished jobs, including failures (such as media rows re
 - **Clear all** (bottom bar) removes all rows and resets the import summary without deleting files.
 - The row's **✖** removes that entry without deleting its source or output.
 
-To reconvert a completed source, remove its row and add it again. Click **Cancel** next to **Convert** to stop a running batch: no new jobs start, FFmpeg jobs stop immediately, image and data jobs already running finish, and unfinished rows are marked `cancelled`. Closing the window during a batch cancels it the same way. There is no settings persistence or saved queue.
+To reconvert a completed source, remove its row and add it again. Click **Cancel** next to **Convert** to stop a running batch: no new jobs start, FFmpeg jobs (including AVIF decoding) stop immediately, image jobs stop while waiting for memory, after decoding, or after resizing, data jobs stop while waiting for memory, and unfinished rows are marked `cancelled`. A job past its last checkpoint (encoding an image or parsing and writing data) finishes. Closing the window during a batch cancels it the same way. There is no settings persistence or saved queue.
 
 ## Troubleshooting
 

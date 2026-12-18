@@ -171,7 +171,7 @@ Targets are restricted to each category. Extension recognition is case-insensiti
 - **Images are not archival copies.** JPEG has no transparency, so transparent areas become white. AVIF input loses its transparency. ICO output fits within 256×256. Image conversion does not preserve animation frames or metadata; only PNG, TIFF, PNM, and Farbfeld keep 16-bit depth, and only HDR and EXR keep float samples. HDR/EXR converted to other formats are clipped without tone mapping.
 - **Data conversion can change representation.** Comments and formatting are lost. CSV infers numbers and booleans, so `1.50` becomes `1.5` and `true` becomes a boolean; values with leading zeros such as `00123` stay text. TOML rejects nulls and wraps non-object roots under `items`. See [data compatibility](docs/formats.md#structured-data).
 - **Media is re-encoded.** Fixed presets determine quality and codec selection; there are no bitrate, trimming, subtitle, or stream-selection controls.
-- **Sessions are temporary.** Settings and the queue are not saved. A running batch can be cancelled; image and data jobs already in progress finish first.
+- **Sessions are temporary.** Settings and the queue are not saved. A running batch can be cancelled; FFmpeg jobs stop at once, and image and data jobs stop at their next checkpoint (see the [user guide](docs/user-guide.md#convert-and-inspect-results)).
 
 ## Development
 
