@@ -851,12 +851,14 @@ impl App {
         ui.separator();
 
         let stripe = ui.visuals().faint_bg_color;
+        // `show_rows` computes the row stride from the spacing in effect when it is
+        // called, so set it here rather than inside the closure.
+        ui.spacing_mut().item_spacing.y = 4.0;
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             ROW_HEIGHT,
             self.files.len(),
             |ui, range| {
-                ui.spacing_mut().item_spacing.y = 4.0;
                 for i in range {
                     let f = &mut self.files[i];
                     let fill = if i % 2 == 1 {
