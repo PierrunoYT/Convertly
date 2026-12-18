@@ -156,7 +156,7 @@ FFmpeg is the first `ffmpeg` (`ffmpeg.exe` on Windows) found in an **absolute** 
 
 `DEMUXERS` is `aac,ac3,aiff,asf,au,avi,caf,dts,dv,eac3,flac,flv,matroska,mov,mp3,mpeg,mpegts,mpegvideo,mxf,ogg,rm,tta,w64,wav,wv,yuv4mpegpipe`, which covers every recognized audio/video input extension. Playlist and concatenation formats (HLS, ffconcat) are not on the list, so a "video" that is really a playlist cannot pull other local files into the output. Only the `file` protocol is allowed for input.
 
-Jobs can be cancelled from the UI. A job is also stopped if FFmpeg reports no progress for 5 minutes. Only the last 64 KiB of FFmpeg's error output is kept.
+Jobs can be cancelled from the UI. A job is also stopped if FFmpeg reports no progress for 5 minutes. Stopping kills FFmpeg together with any processes it started (such as the real encoder behind a package-manager wrapper): on Windows with `taskkill /T`, on Unix by running FFmpeg in its own process group and killing the group. Only the last 64 KiB of FFmpeg's error output is kept.
 
 The `-y` flag permits FFmpeg to write only its owned temporary output, whose suffix matches the target format. On nonzero exit, the backend reports the last nonempty stderr line and staging is cleaned up.
 

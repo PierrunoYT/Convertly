@@ -1238,6 +1238,16 @@ fn kill_tree(child: &mut Child) {
             .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
+    // `ffmpeg_command` makes FFmpeg lead its own process group, so a wrapper script's
+    // encoder (which also holds our output pipes) is stopped with it.
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", "--"])
+        .arg(format!("-{}", child.id()))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -1253,7 +1263,11 @@ fn ffmpeg_command(ffmpeg: &Path) -> Command {
 
 #[cfg(not(windows))]
 fn ffmpeg_command(ffmpeg: &Path) -> Command {
-    Command::new(ffmpeg)
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new(ffmpeg);
+    // Its own process group, so `kill_tree` reaches everything it starts.
+    cmd.process_group(0);
+    cmd
 }
 
 fn ffmpeg_args(target: &str) -> &'static [&'static str] {
@@ -1616,8 +1630,11 @@ fn run_ffmpeg(
     });
 
     let stopped = loop {
-        if let Some(status) = child.try_wait().context("failed to wait for ffmpeg")? {
-            break Ok(status);
+        // Every failure after spawning goes through the cleanup below.
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(error) => break Err(anyhow!(error).context("failed to wait for ffmpeg")),
         }
         if cancel.load(Ordering::Relaxed) {
             break Err(anyhow!("cancelled"));
@@ -2653,6 +2670,50 @@ mod tests {
             locate_ffmpeg_in(&path_var, FFMPEG_PROBE_TIMEOUT).as_deref(),
             Some(real_ffmpeg)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_stops_ffmpeg_started_by_a_wrapper() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(real_ffmpeg) = ffmpeg_path() else {
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Like a package-manager shim: runs FFmpeg as a child, not with exec.
+        let wrapper = dir.path().join("ffmpeg");
+        let script = format!("#!/bin/sh\n'{}' \"$@\"\n", real_ffmpeg.display());
+        std::fs::write(&wrapper, script).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let src = dir.path().join("long.mp4");
+        let ok = ffmpeg_command(real_ffmpeg)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=duration=30:size=640x480:rate=30")
+            .args(["-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let output = dir.path().join("out.webm");
+        let started = Instant::now();
+        let worker = thread::spawn(move || {
+            let input = FfmpegInput {
+                path: &src,
+                demuxers: MEDIA_DEMUXERS,
+                options: &[],
+            };
+            run_ffmpeg(&wrapper, &[input], ffmpeg_args("webm"), &output, &flag)
+        });
+        thread::sleep(Duration::from_millis(500));
+        cancel.store(true, Ordering::Relaxed);
+        let error = worker.join().unwrap().unwrap_err();
+        assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
+        // The encoder held the pipes; without killing its group this waited for it.
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[cfg(unix)]

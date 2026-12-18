@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- On Unix, cancelling an FFmpeg job now also stops processes FFmpeg started (FFmpeg runs in its own process group), so a wrapper script can no longer leave the encoder running and the worker blocked. An error while waiting for FFmpeg now also stops it and cleans up.
 - A hanging `ffmpeg` on `PATH` no longer leaves the header at **checking ffmpeg…** and **Convert** disabled: each `-version` probe is stopped after 10 seconds and the search moves on to the next candidate.
 - Shrinking images with transparency (including ICO's smaller sizes) no longer leaves dark or colored halos at transparent edges: resizing now uses premultiplied alpha.
 - TOML dates and times now convert to their RFC 3339 text (`2026-12-18`) instead of an object holding the `toml` library's private `$__toml_private_datetime` key.
