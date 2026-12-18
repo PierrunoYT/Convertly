@@ -9,8 +9,9 @@ use crate::converter::{self, Category};
 
 pub struct Limits {
     pub max_files: usize,
-    /// Total paths visited (including unsupported files, links, and folders) so a
-    /// non-media tree cannot flood the UI channel before `max_files` or `max_dirs`.
+    /// Total paths read (roots, files, links, folders, and unreadable entries),
+    /// counted as directories are read, so one huge folder cannot be listed and
+    /// sorted in full, and a non-media tree cannot flood the UI channel.
     pub max_entries: usize,
     pub max_dirs: usize,
     pub max_depth: usize,
@@ -52,18 +53,21 @@ pub fn scan(
 ) {
     let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().rev().map(|r| (r, 0)).collect();
     let (mut files, mut dirs, mut entries_seen) = (0, 0, 0);
+    // Set once the entry budget is spent. Entries already read are still processed,
+    // but no further folder is listed.
+    let mut exhausted = false;
     while let Some((path, depth)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
-        if entries_seen == limits.max_entries {
-            emit(Event::Stopped(format!(
-                "import stopped: entry limit of {} reached",
-                limits.max_entries
-            )));
-            return;
+        // Children were counted when their folder was read; roots are counted here.
+        if depth == 0 {
+            if entries_seen == limits.max_entries {
+                exhausted = true;
+                break;
+            }
+            entries_seen += 1;
         }
-        entries_seen += 1;
         let metadata = if depth == 0 {
             fs::metadata(&path)
         } else {
@@ -82,6 +86,9 @@ pub fn scan(
         } else if metadata.is_dir() {
             if depth >= limits.max_depth {
                 emit(Event::Skipped(Skip::TooDeep));
+                continue;
+            }
+            if exhausted {
                 continue;
             }
             if dirs == limits.max_dirs {
@@ -104,6 +111,11 @@ pub fn scan(
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
+                if entries_seen == limits.max_entries {
+                    exhausted = true;
+                    break;
+                }
+                entries_seen += 1;
                 match entry {
                     Ok(entry) => children.push(entry.path()),
                     Err(error) => emit(Event::Error(path.clone(), error)),
@@ -126,6 +138,12 @@ pub fn scan(
         } else {
             emit(Event::Skipped(Skip::Unsupported));
         }
+    }
+    if exhausted {
+        emit(Event::Stopped(format!(
+            "import stopped: entry limit of {} reached",
+            limits.max_entries
+        )));
     }
 }
 
@@ -300,6 +318,22 @@ mod tests {
         let report = run(vec![unsupported_dir.path().to_owned()], &limits);
         assert_eq!(report.skipped.len(), 2); // root dir + 2 files = 3 entries
         assert!(report.stopped.unwrap().contains("entry limit of 3"));
+    }
+
+    #[test]
+    fn a_wide_folder_is_read_only_up_to_the_entry_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..50 {
+            touch(&dir.path().join(format!("{i:02}.json")));
+        }
+        let limits = Limits {
+            max_entries: 11,
+            ..Limits::default()
+        };
+        let report = run(vec![dir.path().to_owned()], &limits);
+        // The root plus the first 10 entries read; nothing beyond them is queued.
+        assert_eq!(report.files.len(), 10);
+        assert!(report.stopped.unwrap().contains("entry limit of 11"));
     }
 
     #[test]

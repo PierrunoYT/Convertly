@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Folder import counts entries while reading each folder, so a folder with more entries than the 500,000 limit is no longer listed and sorted in full first, and sends events through a bounded channel instead of an unbounded one.
 - Editing a source after pressing **Convert** is now detected on Windows (via the last write time) and for edits made before a row is planned (identities are captured when the batch starts). Sources read by FFmpeg (audio, video, AVIF) are checked again after conversion, before the output is published.
 - **Cancel** now also interrupts batch planning (protecting queued sources and probing output names), so a large queue on a slow share no longer stays locked until planning finishes.
 - The 5-minute FFmpeg stall timeout now requires advancing frames, output time, or output size; a job that keeps printing the same progress values is stopped instead of running forever. The GIF palette pass and animated WebP output, which report nothing until they end, are exempt so long videos are not stopped by mistake.

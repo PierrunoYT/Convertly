@@ -21,6 +21,8 @@ use eframe::egui::{self, Color32, RichText};
 const APP_NAME: &str = "Convertly";
 /// Import errors kept for the tooltip; the total is still counted.
 const MAX_REPORTED_ERRORS: usize = 50;
+/// Import events buffered between the folder scan and the UI.
+const IMPORT_CHANNEL_CAPACITY: usize = 4096;
 /// How long closing the window waits for running jobs to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -286,7 +288,8 @@ impl App {
         }
         self.forget_last_batch();
         self.report.stopped = None;
-        let (tx, rx) = mpsc::channel();
+        // Bounded, so a fast scan waits for the UI instead of queueing every event.
+        let (tx, rx) = mpsc::sync_channel(IMPORT_CHANNEL_CAPACITY);
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let ctx = ctx.clone();
