@@ -337,8 +337,16 @@ impl OutputPlan {
 
     pub fn begin(self) -> Result<StagedOutput> {
         self.check_directory()?;
-        let directory = tempfile::Builder::new()
-            .prefix(".convertly-")
+        let mut directory = tempfile::Builder::new();
+        directory.prefix(".convertly-");
+        // Owner-only until publication, so other local users cannot read partial
+        // output in a shared folder. tempfile's default is 0777 minus the umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            directory.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let directory = directory
             .tempdir_in(parent_directory(&self.path))
             .context("cannot create staging directory")?;
         // FFmpeg infers its muxer from this suffix. The actual file stays open for
@@ -353,8 +361,8 @@ impl OutputPlan {
         let mut builder = tempfile::Builder::new();
         builder.prefix("output-").suffix(&suffix);
         // Published outputs get ordinary file permissions (0666 minus the umask,
-        // usually 0644) instead of tempfile's owner-only 0600. The staging directory
-        // stays owner-only until publication.
+        // usually 0644) instead of tempfile's owner-only 0600; the owner-only staging
+        // directory keeps the file private until publication.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -789,6 +797,24 @@ mod tests {
         let output = publish(planner.plan(&input, None, "yaml", false).unwrap(), b"ok").unwrap();
         let mode = fs::metadata(output).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o666 & !umask, "{mode:o}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_directory_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        fs::write(&input, b"{}").unwrap();
+        let mut planner = protect_all([input.as_path()]);
+        let staged = planner
+            .plan(&input, None, "yaml", false)
+            .unwrap()
+            .begin()
+            .unwrap();
+        let staging = staged.path().parent().unwrap();
+        let mode = fs::metadata(staging).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{mode:o}");
     }
 
     #[test]

@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- On Unix the `.convertly-*` staging directory is now created owner-only (0700), as documented; it previously got 0777 minus the umask (usually 0755), so other local users could read partial output in a shared folder.
 - Retrying failed rows no longer replaces the output of a completed row in the same queue when overwriting is enabled; completed outputs are protected by name and file identity like sources.
 - Reap spawned `open` / `xdg-open` child processes on a background thread on Unix so revealing converted files does not accumulate zombie processes.
 - Starting a new import clears any previous "import stopped" limit banner so it does not persist across subsequent clean imports.
