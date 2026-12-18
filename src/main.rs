@@ -275,6 +275,7 @@ impl App {
             return;
         }
         self.forget_last_batch();
+        self.report.stopped = None;
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
