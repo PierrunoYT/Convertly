@@ -787,7 +787,11 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
 
     fn visit_f64<E: de::Error>(self, v: f64) -> Result<Value, E> {
         self.charge(0)?;
-        Ok(serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number))
+        // JSON numbers cannot hold NaN or infinity; turning them into null would
+        // silently change the data.
+        serde_json::Number::from_f64(v)
+            .map(Value::Number)
+            .ok_or_else(|| E::custom(format!("{v} cannot be converted (no NaN or infinity)")))
     }
 
     fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
@@ -2090,6 +2094,26 @@ mod tests {
         let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn non_finite_numbers_are_rejected() {
+        let opts = Options::default();
+        for (name, contents) in [
+            ("nan.toml", "a = nan\n"),
+            ("inf.toml", "a = -inf\n"),
+            ("inf.yaml", "a: .inf\n"),
+        ] {
+            // The YAML parser rejects them itself.
+            let error = format!(
+                "{:#}",
+                convert_text(name, contents, "json", &opts).unwrap_err()
+            );
+            assert!(
+                error.contains("no NaN or infinity") || error.contains("non-finite"),
+                "{name}: {error}"
+            );
+        }
     }
 
     #[test]

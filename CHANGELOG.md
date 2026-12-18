@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- TOML `nan` and `inf` values now fail the conversion with a clear error instead of silently becoming null.
 - CSV output fails with a clear error when **Safe CSV for spreadsheets** would turn two keys into the same header (such as `=total` and `'=total`), instead of writing duplicate columns that cannot be read back.
 - Grayscale images with transparency converted to BMP keep their alpha channel (written as RGBA); they were written as opaque grayscale.
 - Structured-data memory limits now match real allocations: objects and CSV rows are charged for their map storage, the TOML parser's own document is charged (about 96 bytes per input byte), CSV records with more than 16,384 fields are rejected before the `csv` reader stores them, and all data jobs share one 1.5 GiB budget instead of 768 MiB each.

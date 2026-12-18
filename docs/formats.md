@@ -69,6 +69,8 @@ name = "sample"
 
 Converting back to JSON retains the `items` wrapper; it is not automatically removed. Nulls and other TOML-incompatible values cause serialization to fail.
 
+TOML `nan` and `inf` values cannot be represented in the JSON-shaped intermediate value, so such inputs fail with `cannot be converted (no NaN or infinity)` instead of silently becoming null. YAML `.nan` and `.inf` are rejected by the YAML parser (`non-finite float`).
+
 ### CSV input
 
 The first record supplies headers. Each remaining record becomes an object in an array. The default CSV reader expects consistent record lengths and a comma delimiter; there is no delimiter or header configuration in the UI.
