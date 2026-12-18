@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- TOML output and CSV cells with nested values are now charged to the data memory limit before they are built in memory, instead of only being capped at 1 GiB once written.
 - Large queues repaint faster: the toolbar and bottom bar share one pass over the queue per frame instead of a scan per control (with no per-row string allocation for the AVIF check), and import events are handled in batches of 2,048 per frame.
 - Folder import counts entries while reading each folder, so a folder with more entries than the 500,000 limit is no longer listed and sorted in full first, and sends events through a bounded channel instead of an unbounded one.
 - Editing a source after pressing **Convert** is now detected on Windows (via the last write time) and for edits made before a row is planned (identities are captured when the batch starts). Sources read by FFmpeg (audio, video, AVIF) are checked again after conversion, before the output is published.

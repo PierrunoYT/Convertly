@@ -601,6 +601,10 @@ const MAP_NODE_BYTES: u64 = (11 * (size_of::<String>() + size_of::<Value>()) + 1
 /// Memory the `toml` parser uses per input byte, measured on dense arrays (about 75
 /// with `toml` 0.8). It builds its whole document before producing values.
 const TOML_PARSER_BYTES_PER_INPUT_BYTE: u64 = 96;
+/// Peak memory of `toml::to_string_pretty` per byte of the value's JSON text: it
+/// builds a full `toml_edit` document first. Measured up to about 200 with `toml`
+/// 0.8 (nested tables); dense arrays need about 100.
+const TOML_SERIALIZER_BYTES_PER_JSON_BYTE: u64 = 256;
 /// Estimated memory shared by all concurrent data jobs: two documents at the limit.
 const DATA_MEMORY_BUDGET: u64 = 2 * MAX_DATA_VALUE_BYTES;
 /// A first parse reserves this much memory per input byte, at least
@@ -636,17 +640,58 @@ fn convert_data(
     let first = (text.len() as u64)
         .saturating_mul(DATA_RESERVATION_PER_INPUT_BYTE)
         .clamp(MIN_DATA_RESERVATION, MAX_DATA_VALUE_BYTES);
-    let parsed = match parse_data(kind, text, first, cancel)? {
-        Some(parsed) => Some(parsed),
-        None if first < MAX_DATA_VALUE_BYTES => {
-            parse_data(kind, text, MAX_DATA_VALUE_BYTES, cancel)?
-        }
-        None => None,
-    };
-    // The reservation is held until the output is written.
-    let (value, _memory) = parsed.ok_or_else(|| anyhow!(budget_exceeded()))?;
+    if convert_within(kind, text, first, output, target, opts, cancel)? {
+        return Ok(());
+    }
+    ensure!(first < MAX_DATA_VALUE_BYTES, budget_exceeded());
+    // Discard what the first attempt wrote.
+    output.set_len(0).context("cannot reset staged output")?;
+    output.rewind().context("cannot reset staged output")?;
+    let done = convert_within(
+        kind,
+        text,
+        MAX_DATA_VALUE_BYTES,
+        output,
+        target,
+        opts,
+        cancel,
+    )?;
+    ensure!(done, budget_exceeded());
+    Ok(())
+}
 
-    // Stream into the staged file, refusing to write past the output limit.
+/// Parses `text` and writes the target within `limit` bytes of estimated memory,
+/// reserved from the budget shared by all data jobs. `false` when the conversion
+/// needs more.
+fn convert_within(
+    kind: &str,
+    text: &str,
+    limit: u64,
+    output: &mut File,
+    target: &str,
+    opts: &Options,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    let _memory = DATA_MEMORY.reserve(limit, cancel)?;
+    let budget = ValueBudget::new(limit);
+    let converted = parse_with(&budget, kind, text)
+        .and_then(|value| write_data(value, output, target, opts, &budget));
+    match converted {
+        Ok(()) => Ok(true),
+        Err(_) if budget.exceeded.get() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `value` to the staged file, refusing to write past the output limit.
+/// Serializers that build their output in memory charge it to `budget` first.
+fn write_data(
+    value: Value,
+    output: &mut File,
+    target: &str,
+    opts: &Options,
+    budget: &ValueBudget,
+) -> Result<()> {
     let mut writer = LimitedWriter {
         inner: BufWriter::new(output),
         remaining: MAX_DATA_OUTPUT_BYTES,
@@ -663,31 +708,60 @@ fn convert_data(
                 Value::Object(_) => value,
                 other => Value::Object(Map::from_iter([("items".to_string(), other)])),
             };
+            // The TOML serializer has no streaming output; charge its document first.
+            let mut json = ByteCounter(0);
+            serde_json::to_writer(&mut json, &value)?;
+            budget
+                .charge_bytes(json.0.saturating_mul(TOML_SERIALIZER_BYTES_PER_JSON_BYTE))
+                .map_err(|message| anyhow!(message))?;
             let text = toml::to_string_pretty(&value)
                 .context("data cannot be represented as TOML (nulls are not allowed)")?;
             writer.write_all(text.as_bytes())?;
         }
-        "csv" => write_csv(&value, &mut writer, opts.csv_formula_guard)?,
+        "csv" => write_csv(&value, &mut writer, opts.csv_formula_guard, budget)?,
         other => bail!("unsupported data target: {other}"),
     }
     writer.flush().context("cannot flush data output")?;
     Ok(())
 }
 
-/// Parses `text` within `limit` bytes of estimated memory, reserved from the budget
-/// shared by all data jobs. `None` when the document needs more.
-fn parse_data(
-    kind: &str,
-    text: &str,
-    limit: u64,
-    cancel: &AtomicBool,
-) -> Result<Option<(Value, Reservation<'static>)>> {
-    let memory = DATA_MEMORY.reserve(limit, cancel)?;
-    let budget = ValueBudget::new(limit);
-    match parse_with(&budget, kind, text) {
-        Ok(value) => Ok(Some((value, memory))),
-        Err(_) if budget.exceeded.get() => Ok(None),
-        Err(error) => Err(error),
+/// Counts bytes written, without storing them.
+struct ByteCounter(u64);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A reusable buffer whose growth is charged to the budget before it allocates.
+struct ChargedBuffer<'a> {
+    bytes: Vec<u8>,
+    budget: &'a ValueBudget,
+}
+
+impl Write for ChargedBuffer<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let needed = self.bytes.len() + data.len();
+        let capacity = self.bytes.capacity();
+        if needed > capacity {
+            let grown = needed.max(capacity * 2);
+            self.budget
+                .charge_bytes((grown - capacity) as u64)
+                .map_err(std::io::Error::other)?;
+            self.bytes.reserve_exact(grown - self.bytes.len());
+        }
+        self.bytes.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1049,7 +1123,12 @@ fn csv_text(s: &str, formula_guard: bool) -> Cow<'_, str> {
     }
 }
 
-fn write_csv(value: &Value, output: impl Write, formula_guard: bool) -> Result<()> {
+fn write_csv(
+    value: &Value,
+    output: impl Write,
+    formula_guard: bool,
+    budget: &ValueBudget,
+) -> Result<()> {
     // An object whose only value is an array of objects, such as the `items` wrapper
     // of TOML output or `{"data": [...]}` from an API, is that table.
     let value = match value {
@@ -1097,13 +1176,27 @@ fn write_csv(value: &Value, output: impl Write, formula_guard: bool) -> Result<(
     }
     let mut writer = csv::Writer::from_writer(output);
     writer.write_record(names.iter().map(|name| name.as_bytes()))?;
+    // Numbers, booleans, and nested values are written as JSON text through one
+    // buffer, so a large nested value is charged to the budget before it is built.
+    let mut text = ChargedBuffer {
+        bytes: Vec::new(),
+        budget,
+    };
     for row in rows {
-        let record = headers.iter().map(|h| match row.get(*h) {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::String(s)) => csv_text(s, formula_guard).into_owned(),
-            Some(other) => other.to_string(),
-        });
-        writer.write_record(record)?;
+        for header in &headers {
+            match row.get(*header) {
+                None | Some(Value::Null) => writer.write_field("")?,
+                Some(Value::String(s)) => {
+                    writer.write_field(csv_text(s, formula_guard).as_bytes())?
+                }
+                Some(other) => {
+                    text.bytes.clear();
+                    serde_json::to_writer(&mut text, other)?;
+                    writer.write_field(&text.bytes)?;
+                }
+            }
+        }
+        writer.write_record(None::<&[u8]>)?;
     }
     writer.flush()?;
     Ok(())
@@ -2332,6 +2425,35 @@ mod tests {
     }
 
     #[test]
+    fn in_memory_output_is_charged() {
+        // TOML output is built in memory before it is written.
+        let value = serde_json::json!({"a": vec![1; 1000]});
+        let mut json = ByteCounter(0);
+        serde_json::to_writer(&mut json, &value).unwrap();
+        let output = tempfile::tempfile().unwrap();
+        let limit = json.0 * TOML_SERIALIZER_BYTES_PER_JSON_BYTE;
+        let budget = ValueBudget::new(limit - 1);
+        let mut file = output.try_clone().unwrap();
+        let error = write_data(
+            value.clone(),
+            &mut file,
+            "toml",
+            &Options::default(),
+            &budget,
+        );
+        assert!(error.is_err() && budget.exceeded.get());
+        let budget = ValueBudget::new(limit);
+        write_data(value, &mut file, "toml", &Options::default(), &budget).unwrap();
+
+        // A nested CSV cell is charged before its JSON text is built.
+        let row = serde_json::json!([{"nested": vec!["x"; 1000]}]);
+        let budget = ValueBudget::new(1000);
+        let error = write_csv(&row, Vec::new(), true, &budget).unwrap_err();
+        assert!(format!("{error:#}").contains("memory limit"), "{error:#}");
+        assert!(write_csv(&row, Vec::new(), true, &ValueBudget::new(1 << 20)).is_ok());
+    }
+
+    #[test]
     fn documents_beyond_the_first_reservation_are_parsed_again() {
         // About 40 MiB of estimated memory from a 5 KiB file: more than the first
         // reservation (16 MiB), well within the document limit.
@@ -2343,6 +2465,13 @@ mod tests {
         let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 100);
+
+        // TOML output of a 100 KiB document is charged about 25 MiB, also beyond the
+        // first reservation; the retry starts the output again from scratch.
+        let json = serde_json::json!({"a": vec![12345; 20_000]}).to_string();
+        let toml = convert_text("ints.json", &json, "toml", &Options::default()).unwrap();
+        let value: toml::Value = toml::from_str(&toml).unwrap();
+        assert_eq!(value["a"].as_array().unwrap().len(), 20_000);
     }
 
     #[test]
