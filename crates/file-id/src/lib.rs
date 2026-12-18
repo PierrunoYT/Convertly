@@ -10,7 +10,7 @@ use std::io;
 #[cfg(windows)]
 use std::mem::{MaybeUninit, size_of};
 #[cfg(windows)]
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsHandle, AsRawHandle};
 
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
@@ -27,13 +27,13 @@ pub struct FileId {
 
 /// Fails where the file system or network redirector does not support `FileIdInfo`.
 #[cfg(windows)]
-pub fn file_id(handle: &impl AsRawHandle) -> io::Result<FileId> {
+pub fn file_id(handle: &impl AsHandle) -> io::Result<FileId> {
     let mut info = MaybeUninit::<FILE_ID_INFO>::uninit();
     // SAFETY: the borrowed handle stays open for the call, and the buffer is a
     // writable FILE_ID_INFO of exactly the size passed.
     let ok = unsafe {
         GetFileInformationByHandleEx(
-            handle.as_raw_handle(),
+            handle.as_handle().as_raw_handle(),
             FileIdInfo,
             info.as_mut_ptr().cast(),
             size_of::<FILE_ID_INFO>() as u32,
@@ -90,5 +90,25 @@ mod tests {
         assert_eq!(id("a"), id("link"));
         assert_ne!(id("a"), id("b"));
         assert_ne!(id("a").id, 0);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+    use std::fs::{self, File};
+
+    #[test]
+    fn hard_links_share_a_generation_when_supported() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let link = dir.path().join("link");
+        fs::write(&a, b"a").unwrap();
+        fs::hard_link(&a, &link).unwrap();
+        let gen_a = generation(&File::open(&a).unwrap());
+        let gen_link = generation(&File::open(&link).unwrap());
+        // tmpfs does not implement FS_IOC_GETVERSION (ENOTTY / EOPNOTSUPP),
+        // while ext4/xfs/btrfs do; either way both links must agree.
+        assert_eq!(gen_a.ok(), gen_link.ok());
     }
 }
