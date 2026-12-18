@@ -18,8 +18,10 @@ The source includes Windows, macOS, and Unix file-manager integration. The READM
 
 - `Cargo.toml`: package metadata, dependencies, and the workspace.
 - `Cargo.lock`: resolved dependency versions.
+- `build.rs`: embeds `assets/logos/logo.png` as the Windows executable icon.
 - `src/main.rs`: native window layout (header, toolbar, queue card, **Output options** panel, bottom bar), queue state, file import, worker scheduling, progress, and file-manager integration.
 - `src/theme.rs`: the light visual style: color palette, global egui style, card frames, and the tinted/primary button and pill helpers. Use its colors instead of hard-coding new ones.
+- `src/import.rs`: bounded, link-safe iterative folder traversal for background file and folder import.
 - `src/converter.rs`: extension/category detection, target defaults, image/data/media backends, and unit tests.
 - `src/output.rs`: batch input identity protection, destination planning, staged output publication, and filesystem regression tests.
 - `crates/file-id/`: `convertly-file-id`, a small crate that safely wraps the two file-identity calls std does not expose: `GetFileInformationByHandleEx` with `FileIdInfo` on Windows and the `FS_IOC_GETVERSION` ioctl on Linux. It holds the project's only `unsafe` code, so the application crate can forbid it.
@@ -28,7 +30,7 @@ The source includes Windows, macOS, and Unix file-manager integration. The READM
 - `assets/logos/`: transparent logo (`logo.png`) and light/dark previews (`logo-light.png`, `logo-dark.png`). Only `logo.png` is embedded and shared by the window icon, app header, empty queue, and README. The UI texture is uploaded once at startup and retained by `App`.
 - `docs/`: user-facing behavior and developer reference.
 
-The project is a binary crate with internal `converter` and `output` modules, plus the `convertly-file-id` helper crate in the same workspace. It does not expose a library API, HTTP server, or conversion CLI.
+The project is a binary crate with internal `converter`, `import`, `output`, and `theme` modules, plus the `convertly-file-id` helper crate in the same workspace. It does not expose a library API, HTTP server, or conversion CLI.
 
 ## Dependencies
 

@@ -6,6 +6,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Changed
 
+- Marked `AUDIT.md` as a historical superseded record, added `build.rs` and `src/import.rs` to `docs/development.md`, and corrected the progress-bar count note in `docs/user-guide.md`.
 - CI now runs `cargo clippy --locked --workspace --all-targets -- -D warnings` on Windows, macOS, and Linux instead of Linux only.
 - Renamed the app from ConvertCraft to Convertly: Cargo package and executable `convertly`, `CONVERTLY_*` environment variables, macOS bundle, and all docs.
 - README: tested Linux setup commands for Debian/Ubuntu, Fedora, Arch, openSUSE, and Alpine. The previous Debian/Ubuntu list lacked `libxcursor1`, `libxrandr2`, and `libxi6`, so the app failed to start on minimal Ubuntu 22.04 systems; it no longer lists unneeded `-dev` packages. Notes cover Fedora's and openSUSE's FFmpeg lacking H.264 and Alpine's dynamic-linking flag.

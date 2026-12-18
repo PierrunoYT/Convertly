@@ -1,5 +1,7 @@
 # Convertly — Rust security and correctness audit
 
+> **Historical record (superseded):** This audit was conducted on **2026-10-21** against revision `dc73167` (before `src/import.rs`, `crates/file-id`, `deny.toml`, CI, `serde-saphyr`, and `#![forbid(unsafe_code)]`). Every finding listed below (`F-01`–`F-11` and `M-1`–`M-6`) has since been addressed; see [`CHANGELOG.md`](CHANGELOG.md) and [`docs/development.md`](docs/development.md) for current behavior.
+
 **Date:** 2026-10-21 · **Revision:** `dc73167` (`master`, clean tree) · **Scope:** the whole repository (one binary crate, 3 source files, 1,664 lines)
 
 This was a read-only review. No source file, manifest, or lockfile was changed. This file replaces the earlier audit of revision `41a79d1` (2026-10-18), which is still in Git history. Section 3.4 records what happened to each of that audit's findings. Probes ran from an external harness in the session scratchpad that compiles the **unchanged** `src/output.rs` and `src/converter.rs` through `#[path]` (details in §3.3).
