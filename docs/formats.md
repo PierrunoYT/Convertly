@@ -18,7 +18,7 @@ Images larger than **100 megapixels** (for example 10,000×10,000) are rejected 
 
 An EXIF orientation tag (set by cameras and phones for rotated shots) is applied to the pixels, so the output displays upright even though the metadata itself is not copied.
 
-**Shrink images to fit** (off by default) scales images down with Lanczos3 filtering so they fit within the chosen maximum width and height, keeping the aspect ratio. The limits apply to the upright image after EXIF rotation. Images already within the limits are never enlarged.
+**Shrink images to fit** (off by default) scales images down with Lanczos3 filtering so they fit within the chosen maximum width and height, keeping the aspect ratio. The limits apply to the upright image after EXIF rotation. Images already within the limits are never enlarged. Images with transparency are resized with premultiplied alpha (at 16 bits, or 32-bit float for float inputs) and returned to their own channel layout, so the color stored under fully transparent pixels does not bleed into visible edges as dark halos. ICO's smaller sizes are produced the same way.
 
 - **JPG:** converts to 8-bit RGB and encodes at the selected quality (90 by default). JPEG has no transparency, so transparent and semi-transparent pixels are composited over white.
 - **PNG:** saves the decoded image as-is, keeping its channels and 8- or 16-bit depth. Float inputs (HDR, EXR) are stored as 16-bit RGB or RGBA.

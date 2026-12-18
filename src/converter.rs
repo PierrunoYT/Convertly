@@ -367,13 +367,17 @@ fn convert_image(
     if let Some((w, h)) = fitted {
         let (w, h) = (u64::from(w), u64::from(h));
         memory = memory.saturating_add(u64::from(shown_width) * h * 16 + w * h * 4);
+        if decoder.color_type().has_alpha() {
+            // Premultiplied copies of the source and result (up to f32 RGBA).
+            memory = memory.saturating_add(pixels * 16 + w * h * 16);
+        }
     }
     let _memory = IMAGE_MEMORY.reserve(memory, cancel)?;
     let mut img = DynamicImage::from_decoder(decoder).context("cannot decode image")?;
     ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
     img.apply_orientation(orientation);
     if let Some((w, h)) = fitted {
-        img = img.resize_exact(w, h, FilterType::Lanczos3);
+        img = resize(img, w, h);
         ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
     }
 
@@ -430,16 +434,63 @@ fn encode_ico(img: DynamicImage, writer: &mut impl Write) -> Result<()> {
     let mut frames = vec![frame(&img)?];
     for size in ICO_SMALL_SIZES {
         if let Some((w, h)) = fit_within(width, height, size, size) {
-            frames.push(frame(&image::imageops::resize(
-                &img,
-                w,
-                h,
-                FilterType::Lanczos3,
-            ))?);
+            let small = resize(DynamicImage::ImageRgba8(img.clone()), w, h).into_rgba8();
+            frames.push(frame(&small)?);
         }
     }
     IcoEncoder::new(writer).encode_images(&frames)?;
     Ok(())
+}
+
+/// Lanczos3 resize. Filtering averages neighboring pixels, so with straight alpha
+/// the color stored under transparent pixels (often black) bleeds into visible
+/// edges as halos. Images with alpha are resized with premultiplied color and
+/// converted back to their own layout.
+fn resize(img: DynamicImage, width: u32, height: u32) -> DynamicImage {
+    use image::ColorType;
+    let color = img.color();
+    if !color.has_alpha() {
+        return img.resize_exact(width, height, FilterType::Lanczos3);
+    }
+    if color == ColorType::Rgba32F {
+        let mut rgba = img.into_rgba32f();
+        for pixel in rgba.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            pixel.0 = [r * a, g * a, b * a, a];
+        }
+        let mut rgba = image::imageops::resize(&rgba, width, height, FilterType::Lanczos3);
+        for pixel in rgba.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            // Lanczos can ring below zero; transparent pixels get no color.
+            let a = a.max(0.0);
+            let straight = |c: f32| if a > 0.0 { c.clamp(0.0, a) / a } else { 0.0 };
+            pixel.0 = [straight(r), straight(g), straight(b), a];
+        }
+        return DynamicImage::ImageRgba32F(rgba);
+    }
+    // 16 bits keep 8-bit colors exact through premultiplication.
+    let mut rgba = img.into_rgba16();
+    for pixel in rgba.pixels_mut() {
+        let [r, g, b, a] = pixel.0.map(u32::from);
+        let premultiply = |c: u32| ((c * a + 32_767) / 65_535) as u16;
+        pixel.0 = [premultiply(r), premultiply(g), premultiply(b), a as u16];
+    }
+    let mut rgba = image::imageops::resize(&rgba, width, height, FilterType::Lanczos3);
+    for pixel in rgba.pixels_mut() {
+        let [r, g, b, a] = pixel.0.map(u32::from);
+        let straight = |c: u32| match a {
+            0 => 0,
+            a => ((c.min(a) * 65_535 + a / 2) / a) as u16,
+        };
+        pixel.0 = [straight(r), straight(g), straight(b), a as u16];
+    }
+    let rgba = DynamicImage::ImageRgba16(rgba);
+    match color {
+        ColorType::La8 => DynamicImage::ImageLumaA8(rgba.into_luma_alpha8()),
+        ColorType::La16 => DynamicImage::ImageLumaA16(rgba.into_luma_alpha16()),
+        ColorType::Rgba16 => rgba,
+        _ => DynamicImage::ImageRgba8(rgba.into_rgba8()),
+    }
 }
 
 /// The size that fits `width`×`height` inside `max_width`×`max_height` keeping the
@@ -1670,6 +1721,36 @@ mod tests {
                 if let Some(expected) = expected {
                     assert_eq!(color, expected, "{name} -> {t}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn resizing_transparent_images_leaves_no_dark_halo() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("edge.png");
+        // Transparent black next to opaque white.
+        image::RgbaImage::from_fn(64, 64, |x, _| {
+            if x < 32 {
+                image::Rgba([0, 0, 0, 0])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
+        })
+        .save(&src)
+        .unwrap();
+        let opts = Options {
+            resize: true,
+            max_width: 16,
+            max_height: 16,
+            ..Options::default()
+        };
+        let out = convert_to(&src, &dir.path().join("out"), Category::Image, "png", &opts).unwrap();
+        let img = image::open(out).unwrap();
+        assert_eq!(img.color(), image::ColorType::Rgba8);
+        for &image::Rgba([r, g, b, a]) in img.to_rgba8().pixels() {
+            if a > 8 {
+                assert!(r > 250 && g > 250 && b > 250, "{r},{g},{b},{a}");
             }
         }
     }
