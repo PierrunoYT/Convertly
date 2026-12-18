@@ -533,6 +533,8 @@ impl App {
                     for file in &mut self.files {
                         if matches!(file.status, Status::Pending | Status::Running) {
                             file.status = Status::Failed(reason.into());
+                            // They are finished now, so the footer reaches the total.
+                            self.finished += 1;
                         }
                     }
                     self.rx = None;

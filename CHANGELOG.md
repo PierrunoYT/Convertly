@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- After a cancelled or interrupted batch, the footer counts the rows marked `cancelled` (or `conversion did not finish`) as finished, so it reads "N of N files" like the queue.
 - Queue rows no longer jump while scrolling: the virtualized list now measures rows with the same 4-point spacing it draws them with.
 - TOML output and CSV cells with nested values are now charged to the data memory limit before they are built in memory, instead of only being capped at 1 GiB once written.
 - Large queues repaint faster: the toolbar and bottom bar share one pass over the queue per frame instead of a scan per control (with no per-row string allocation for the AVIF check), and import events are handled in batches of 2,048 per frame.
