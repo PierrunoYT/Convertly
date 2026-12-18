@@ -748,98 +748,142 @@ impl App {
     }
 
     fn file_table(&mut self, ui: &mut egui::Ui) {
+        const ROW_HEIGHT: f32 = 36.0;
+        const TYPE_W: f32 = 88.0;
+        const TARGET_W: f32 = 104.0;
+        const STATUS_W: f32 = 120.0;
+        const REMOVE_W: f32 = 24.0;
+        const GAP: f32 = 12.0;
+
         let busy = self.busy();
         let mut remove = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                // The other columns are fixed-size; the file name takes the rest of the card.
-                let name_width = (ui.available_width() - 370.0).max(160.0);
-                egui::Grid::new("files")
-                    .num_columns(5)
-                    .striped(true)
-                    .spacing([20.0, 12.0])
-                    .show(ui, |ui| {
-                        for heading in ["File", "Type", "Convert to", "Status", ""] {
-                            ui.label(RichText::new(heading).strong().color(theme::MUTED));
-                        }
-                        ui.end_row();
+        // Reserve space for fixed columns, gaps, and a vertical scrollbar.
+        let fixed_w = TYPE_W + TARGET_W + STATUS_W + REMOVE_W + GAP * 4.0 + 16.0;
+        let name_width = (ui.available_width() - fixed_w).max(160.0);
 
-                        for (i, f) in self.files.iter_mut().enumerate() {
-                            let color = theme::category_color(f.category);
-                            let icon = theme::category_icon(f.category);
-                            let name = f.path.file_name().map_or_else(
-                                || f.path.display().to_string(),
-                                |n| n.to_string_lossy().into_owned(),
-                            );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (heading, width) in [
+                ("File", name_width),
+                ("Type", TYPE_W),
+                ("Convert to", TARGET_W),
+                ("Status", STATUS_W),
+                ("", REMOVE_W),
+            ] {
+                table_cell(ui, width, 24.0, |ui| {
+                    ui.label(RichText::new(heading).strong().color(theme::MUTED));
+                });
+            }
+        });
+        ui.separator();
+
+        let stripe = ui.visuals().faint_bg_color;
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            ROW_HEIGHT,
+            self.files.len(),
+            |ui, range| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for i in range {
+                    let f = &mut self.files[i];
+                    let fill = if i % 2 == 1 {
+                        stripe
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    egui::Frame::new()
+                        .fill(fill)
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.set_min_width(name_width);
-                                ui.label(RichText::new(icon).size(18.0).color(color));
-                                ui.label(RichText::new(name).color(theme::TEXT))
+                                ui.spacing_mut().item_spacing.x = GAP;
+                                let color = theme::category_color(f.category);
+                                let icon = theme::category_icon(f.category);
+                                let name = f.path.file_name().map_or_else(
+                                    || f.path.display().to_string(),
+                                    |n| n.to_string_lossy().into_owned(),
+                                );
+
+                                table_cell(ui, name_width, ROW_HEIGHT, |ui| {
+                                    ui.label(RichText::new(icon).size(18.0).color(color));
+                                    ui.add(
+                                        egui::Label::new(RichText::new(name).color(theme::TEXT))
+                                            .truncate(),
+                                    )
                                     .on_hover_text(f.path.display().to_string());
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(icon).color(color));
-                                ui.label(RichText::new(f.category.label()).color(theme::MUTED));
-                            });
+                                });
 
-                            ui.add_enabled_ui(!busy, |ui| {
-                                egui::ComboBox::from_id_salt(("target", i))
-                                    .selected_text(f.target.to_uppercase())
-                                    .width(96.0)
-                                    .show_ui(ui, |ui| {
-                                        for &t in f.category.targets() {
-                                            ui.selectable_value(&mut f.target, t, t.to_uppercase());
-                                        }
+                                table_cell(ui, TYPE_W, ROW_HEIGHT, |ui| {
+                                    ui.label(RichText::new(icon).color(color));
+                                    ui.label(RichText::new(f.category.label()).color(theme::MUTED));
+                                });
+
+                                table_cell(ui, TARGET_W, ROW_HEIGHT, |ui| {
+                                    ui.add_enabled_ui(!busy, |ui| {
+                                        egui::ComboBox::from_id_salt(("target", i))
+                                            .selected_text(f.target.to_uppercase())
+                                            .width(96.0)
+                                            .show_ui(ui, |ui| {
+                                                for &t in f.category.targets() {
+                                                    ui.selectable_value(
+                                                        &mut f.target,
+                                                        t,
+                                                        t.to_uppercase(),
+                                                    );
+                                                }
+                                            });
                                     });
-                            });
+                                });
 
-                            match &f.status {
-                                Status::Pending => {
-                                    ui.label(RichText::new("🕓  Pending").color(theme::MUTED));
-                                }
-                                Status::Running => {
-                                    ui.horizontal(|ui| {
+                                table_cell(ui, STATUS_W, ROW_HEIGHT, |ui| match &f.status {
+                                    Status::Pending => {
+                                        ui.label(RichText::new("🕓  Pending").color(theme::MUTED));
+                                    }
+                                    Status::Running => {
                                         ui.spinner();
                                         ui.label(RichText::new("Converting…").color(theme::BLUE));
-                                    });
-                                }
-                                Status::Done(out) => {
-                                    let done = ui
-                                        .add(
-                                            theme::tinted("✔  Done", theme::GREEN)
-                                                .corner_radius(egui::CornerRadius::same(14)),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text(format!(
-                                            "{}\nClick to show in folder",
-                                            display_path(out).display()
-                                        ));
-                                    if done.clicked() {
-                                        reveal(out);
                                     }
-                                }
-                                Status::Failed(err) => {
-                                    ui.label(RichText::new("⚠  Failed").color(theme::RED))
-                                        .on_hover_text(err);
-                                }
-                            }
+                                    Status::Done(out) => {
+                                        let done = ui
+                                            .add(
+                                                theme::tinted("✔  Done", theme::GREEN)
+                                                    .corner_radius(egui::CornerRadius::same(14)),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(format!(
+                                                "{}\nClick to show in folder",
+                                                display_path(out).display()
+                                            ));
+                                        if done.clicked() {
+                                            reveal(out);
+                                        }
+                                    }
+                                    Status::Failed(err) => {
+                                        ui.label(RichText::new("⚠  Failed").color(theme::RED))
+                                            .on_hover_text(err);
+                                    }
+                                });
 
-                            if ui
-                                .add_enabled(
-                                    !busy,
-                                    egui::Button::new(RichText::new("✖").color(theme::MUTED))
-                                        .frame(false),
-                                )
-                                .on_hover_text("Remove from the queue")
-                                .clicked()
-                            {
-                                remove = Some(i);
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
+                                table_cell(ui, REMOVE_W, ROW_HEIGHT, |ui| {
+                                    if ui
+                                        .add_enabled(
+                                            !busy,
+                                            egui::Button::new(
+                                                RichText::new("✖").color(theme::MUTED),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text("Remove from the queue")
+                                        .clicked()
+                                    {
+                                        remove = Some(i);
+                                    }
+                                });
+                            });
+                        });
+                }
+            },
+        );
         if let Some(i) = remove {
             self.files.remove(i);
             self.forget_last_batch();
@@ -924,6 +968,18 @@ impl eframe::App for App {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// Fixed-width cell for the virtualized file queue table.
+fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_max_width(width);
+            add(ui);
+        },
+    );
 }
 
 /// Turn a panic inside a conversion into an ordinary per-file error.

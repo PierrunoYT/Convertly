@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Virtualized the file queue table with `ScrollArea::show_rows` (with a fixed header and truncated long names) so large batches stay responsive.
 - Folder import now bounds total visited entries (500,000) so scanning huge non-media trees cannot flood the UI channel, and checks cancellation while reading directory entries.
 - Image jobs now honor cancellation while waiting for the memory budget and between decode, resize, and encode; JPEG flattening avoids per-pixel dynamic dispatch and redundant copies, and opaque grayscale AVIF output encodes RGB without an extra alpha plane.
 - Structured-data inputs now strip a leading UTF-8 BOM (such as Excel-exported CSVs) instead of failing to parse or prefixing the first column name with `\u{feff}`.
