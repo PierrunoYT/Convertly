@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- H.264 video targets (`mp4`, `mov`, `m4v`, `mkv`, `ts`, `flv`) now pad odd widths/heights by 1 pixel so `yuv420p` encoding succeeds on odd-dimension inputs, and `mkv` now uses `yuv420p` and `medium` preset like the other H.264 targets.
 - FFmpeg lookup now continues searching later `PATH` entries (and macOS Homebrew fallbacks) if an earlier `ffmpeg` file is non-executable or fails `-version`.
 - `convertly-file-id` on Windows now requires `AsHandle` instead of `AsRawHandle` to enforce Rust I/O safety, and adds a Linux `generation()` unit test.
 - Protected batch source identities now match by volume and file ID without Unix `ctime`, so `ctime` bumps (such as creating a hard link or changing permissions) cannot drop a source from hard-link protection.

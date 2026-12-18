@@ -985,6 +985,8 @@ fn ffmpeg_args(target: &str) -> &'static [&'static str] {
         "wma" => &["-vn", "-c:a", "wmav2", "-b:a", "192k"],
         "ac3" => &["-vn", "-c:a", "ac3", "-b:a", "384k"],
         "mp4" | "mov" | "m4v" => &[
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-c:v",
             "libx264",
             "-preset",
@@ -1000,12 +1002,21 @@ fn ffmpeg_args(target: &str) -> &'static [&'static str] {
             "-movflags",
             "+faststart",
         ],
-        "mkv" => &[
-            "-c:v", "libx264", "-crf", "23", "-c:a", "aac", "-b:a", "160k",
-        ],
-        "ts" | "flv" => &[
-            "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a",
-            "aac", "-b:a", "160k",
+        "mkv" | "ts" | "flv" => &[
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "23",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
         ],
         "wmv" => &["-c:v", "wmv2", "-q:v", "4", "-c:a", "wmav2", "-b:a", "192k"],
         "ogv" => &[
@@ -2120,6 +2131,46 @@ mod tests {
                 &Options::default(),
             )
             .unwrap_or_else(|e| panic!("{t}: {e:#}"));
+        }
+    }
+
+    #[test]
+    fn odd_dimension_video_converts_to_h264_targets() {
+        if ffmpeg_path().is_none() {
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("odd.mkv");
+        let ok = ffmpeg_command(ffmpeg_path().unwrap())
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=65x49:rate=10",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv444p",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        for target in ["mp4", "mkv"] {
+            let out = convert_to(
+                &src,
+                &dir.path().join(target),
+                Category::Video,
+                target,
+                &Options::default(),
+            )
+            .unwrap_or_else(|e| panic!("{target}: {e:#}"));
+            assert!(std::fs::metadata(&out).unwrap().len() > 0, "{target}");
         }
     }
 }

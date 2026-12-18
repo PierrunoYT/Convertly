@@ -123,9 +123,8 @@ All audio target presets disable video with `-vn`:
 
 **Output targets:** `mp4`, `mkv`, `webm`, `avi`, `mov`, `m4v`, `ts`, `flv`, `wmv`, `ogv`, `gif`, `webp`, plus every audio target above for audio extraction.
 
-- **MP4/MOV/M4V:** `libx264`, preset `medium`, CRF `23`, pixel format `yuv420p`; AAC at `160k`; `+faststart`.
-- **MKV:** `libx264`, CRF `23`; AAC at `160k`.
-- **TS/FLV:** `libx264`, preset `medium`, CRF `23`, pixel format `yuv420p`; AAC at `160k`.
+- **MP4/MOV/M4V:** `libx264`, preset `medium`, CRF `23`, pixel format `yuv420p` (odd dimensions are padded by 1 pixel to be even); AAC at `160k`; `+faststart`.
+- **MKV/TS/FLV:** `libx264`, preset `medium`, CRF `23`, pixel format `yuv420p` (odd dimensions are padded by 1 pixel to be even); AAC at `160k`.
 - **WebM:** `libvpx-vp9`, CRF `32`, video bitrate `0`; `libopus` audio.
 - **AVI:** `mpeg4`, video quality `5`; `libmp3lame`, audio quality `4`.
 - **WMV:** `wmv2`, video quality `4`; `wmav2` at `192k`.
