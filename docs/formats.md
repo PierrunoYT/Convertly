@@ -129,7 +129,7 @@ All audio target presets disable video with `-vn`:
 - **AVI:** `mpeg4`, video quality `5`; `libmp3lame`, audio quality `4`.
 - **WMV:** `wmv2`, video quality `4`; `wmav2` at `192k`.
 - **OGV:** `libtheora`, video quality `7`; `libvorbis`, quality `5`. Needs an FFmpeg built with Theora and Vorbis; Homebrew's `ffmpeg` formula has no Vorbis encoder, so use `ffmpeg-full` on macOS.
-- **GIF:** no audio; 12 fps; width capped at 480 pixels with Lanczos scaling and an automatically computed even height; palette generation/use; infinite looping.
+- **GIF:** no audio; 12 fps; width capped at 480 pixels with Lanczos scaling and an automatically computed even height; infinite looping. Encoded in two FFmpeg passes: `palettegen` first writes a palette for the whole video to a PNG in the staging directory, then `paletteuse` applies it as frames stream through (the palette is read with the `png_pipe` demuxer). Memory use does not grow with video length.
 - **WebP:** animated WebP via `libwebp_anim`; no audio; 12 fps; width capped at 480 pixels like GIF; lossy quality `75`; infinite looping. Needs an FFmpeg built with libwebp.
 - **Audio targets:** use the audio presets above to extract the audio track.
 

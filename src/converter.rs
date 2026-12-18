@@ -1086,17 +1086,10 @@ fn ffmpeg_args(target: &str) -> &'static [&'static str] {
             "-q:a",
             "4",
         ],
-        "gif" => &[
-            "-an",
-            "-vf",
-            "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
-            "-loop",
-            "0",
-        ],
         "webp" => &[
             "-an",
             "-vf",
-            "fps=12,scale='min(480,iw)':-2:flags=lanczos",
+            ANIMATION_FILTER,
             "-c:v",
             "libwebp_anim",
             "-quality",
@@ -1108,6 +1101,9 @@ fn ffmpeg_args(target: &str) -> &'static [&'static str] {
     }
 }
 
+/// Frame rate and size of animated GIF and WebP output.
+const ANIMATION_FILTER: &str = "fps=12,scale='min(480,iw)':-2:flags=lanczos";
+
 fn convert_media(input: &Path, output: &Path, target: &str, cancel: &AtomicBool) -> Result<()> {
     let ffmpeg = ffmpeg_path()
         .context("ffmpeg was not found on PATH — install it to convert audio/video")?;
@@ -1116,12 +1112,46 @@ fn convert_media(input: &Path, output: &Path, target: &str, cancel: &AtomicBool)
         demuxers: MEDIA_DEMUXERS,
         options: &[],
     };
-    run_ffmpeg(ffmpeg, &[input], ffmpeg_args(target), output, cancel)?;
+    if target == "gif" {
+        convert_gif(ffmpeg, input, output, cancel)?;
+    } else {
+        run_ffmpeg(ffmpeg, &[input], ffmpeg_args(target), output, cancel)?;
+    }
     ensure!(
         std::fs::metadata(output)?.len() > 0,
         "ffmpeg produced an empty file"
     );
     Ok(())
+}
+
+/// Two passes: the first computes a palette from the whole video, the second applies
+/// it while frames stream through. A single-pass `split`/`palettegen`/`paletteuse`
+/// graph must hold every frame until the palette is ready at the end of the video.
+fn convert_gif(
+    ffmpeg: &Path,
+    input: FfmpegInput,
+    output: &Path,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    // Inside the staging directory, so it is cleaned up with the job.
+    let scratch = output.parent().context("staged output has no directory")?;
+    let palette = tempfile::Builder::new()
+        .prefix("palette-")
+        .suffix(".png")
+        .tempfile_in(scratch)
+        .context("cannot create GIF palette file")?;
+    let palettegen = format!("{ANIMATION_FILTER},palettegen");
+    let args = ["-an", "-vf", &palettegen, "-frames:v", "1", "-update", "1"];
+    run_ffmpeg(ffmpeg, &[input], &args, palette.path(), cancel)
+        .context("cannot generate GIF palette")?;
+    let palette = FfmpegInput {
+        path: palette.path(),
+        demuxers: "png_pipe",
+        options: &["-f", "png_pipe"],
+    };
+    let paletteuse = format!("[0:v]{ANIMATION_FILTER}[frames];[frames][1:v]paletteuse");
+    let args = ["-an", "-filter_complex", &paletteuse, "-loop", "0"];
+    run_ffmpeg(ffmpeg, &[input, palette], &args, output, cancel)
 }
 
 /// `-abort_on empty_output_stream` fails a job when any output stream (such as the
@@ -1272,6 +1302,7 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
 }
 
 /// One FFmpeg input: only the `file` protocol and the listed demuxers may open it.
+#[derive(Clone, Copy)]
 struct FfmpegInput<'a> {
     path: &'a Path,
     demuxers: &'a str,
@@ -2417,6 +2448,11 @@ mod tests {
             .unwrap_or_else(|e| panic!("{t}: {e:#}"));
             assert!(std::fs::metadata(&out).unwrap().len() > 0, "{t}");
         }
+        // Two-pass GIF output is animated, not just the palette frame.
+        let gif = File::open(dir.path().join("video/src.gif")).unwrap();
+        let gif = image::codecs::gif::GifDecoder::new(BufReader::new(gif)).unwrap();
+        let frames = image::AnimationDecoder::into_frames(gif).count();
+        assert!(frames > 1, "{frames} GIF frames");
         let wav = dir.path().join("video/src.wav");
         for &t in Category::Audio.targets() {
             convert_to(
