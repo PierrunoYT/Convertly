@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- CSV output fails with a clear error when **Safe CSV for spreadsheets** would turn two keys into the same header (such as `=total` and `'=total`), instead of writing duplicate columns that cannot be read back.
 - Grayscale images with transparency converted to BMP keep their alpha channel (written as RGBA); they were written as opaque grayscale.
 - Structured-data memory limits now match real allocations: objects and CSV rows are charged for their map storage, the TOML parser's own document is charged (about 96 bytes per input byte), CSV records with more than 16,384 fields are rejected before the `csv` reader stores them, and all data jobs share one 1.5 GiB budget instead of 768 MiB each.
 - Video-to-GIF conversion now runs palette generation and palette use as two FFmpeg passes. The single-pass filter graph buffered every frame until the palette was ready, so memory grew with video length (about 1 GiB for a two-minute 640×480 clip; two passes peak near 110 MiB).

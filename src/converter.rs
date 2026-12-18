@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -975,12 +975,17 @@ fn write_csv(value: &Value, output: impl Write, formula_guard: bool) -> Result<(
         }
     }
 
+    // The formula guard can turn two keys into one header (`=a` and `'=a`), which
+    // would make the CSV ambiguous and unreadable as input.
+    let names: Vec<Cow<str>> = headers.iter().map(|h| csv_text(h, formula_guard)).collect();
+    let mut written = HashMap::with_capacity(names.len());
+    for (name, &key) in names.iter().zip(&headers) {
+        if let Some(other) = written.insert(name.as_ref(), key) {
+            bail!("keys {other:?} and {key:?} would both become the CSV header {name:?}");
+        }
+    }
     let mut writer = csv::Writer::from_writer(output);
-    writer.write_record(
-        headers
-            .iter()
-            .map(|h| csv_text(h, formula_guard).into_owned()),
-    )?;
+    writer.write_record(names.iter().map(|name| name.as_bytes()))?;
     for row in rows {
         let record = headers.iter().map(|h| match row.get(*h) {
             None | Some(Value::Null) => String::new(),
@@ -2085,6 +2090,18 @@ mod tests {
         let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn guarded_headers_that_collide_are_rejected() {
+        let json = r#"[{"=total": 1, "'=total": 2}]"#;
+        let error = convert_text("in.json", json, "csv", &Options::default()).unwrap_err();
+        assert!(format!("{error:#}").contains("CSV header"), "{error:#}");
+        let opts = Options {
+            csv_formula_guard: false,
+            ..Options::default()
+        };
+        assert!(convert_text("in.json", json, "csv", &opts).is_ok());
     }
 
     #[test]
