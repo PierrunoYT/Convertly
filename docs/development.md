@@ -104,8 +104,8 @@ Each test owns a unique temporary directory that is cleaned up on completion. Th
 
 `.github/workflows/ci.yml` runs on pushes to `master` and on pull requests:
 
-- `cargo fmt --check` and `cargo clippy --locked --workspace --all-targets -- -D warnings` on Linux.
-- `cargo test --locked --workspace` on Linux, Windows, and macOS with FFmpeg installed and both `CONVERTLY_REQUIRE_*` variables set, so media and symlink tests cannot skip silently. The macOS job also builds `Convertly.app` with `scripts/bundle-macos.sh` and verifies its signature.
+- `cargo fmt --check` on Linux.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` on Linux, Windows, and macOS with FFmpeg installed and both `CONVERTLY_REQUIRE_*` variables set, so platform-specific code is linted and media/symlink tests cannot skip silently. The macOS job also builds `Convertly.app` with `scripts/bundle-macos.sh` and verifies its signature.
 - `cargo deny check` using [`deny.toml`](../deny.toml): RustSec advisories, license allowlist, crates.io-only sources. Each ignored advisory names its reason.
 
 The application crate root declares `#![forbid(unsafe_code)]`; the only `unsafe` code is the documented Win32 call and Linux ioctl in `crates/file-id`.
