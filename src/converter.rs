@@ -525,25 +525,27 @@ fn convert_data(
         "data file is too large (the limit is {} MiB)",
         MAX_DATA_INPUT_BYTES >> 20
     );
+    // Strip a leading UTF-8 BOM (common in Excel-exported CSVs and Windows editors).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let budget = ValueBudget::new(MAX_DATA_VALUE_BYTES);
     let value: Value = match normalize_ext(&extension(input)) {
         "json" => {
-            let mut de = serde_json::Deserializer::from_str(&text);
+            let mut de = serde_json::Deserializer::from_str(text);
             let value = budget.seed().deserialize(&mut de).context("invalid JSON")?;
             de.end().context("invalid JSON")?;
             value
         }
         "yaml" => {
-            serde_saphyr::with_deserializer_from_str_with_options(&text, yaml_options(), |de| {
+            serde_saphyr::with_deserializer_from_str_with_options(text, yaml_options(), |de| {
                 budget.seed().deserialize(de)
             })
             .context("invalid YAML")?
         }
         "toml" => budget
             .seed()
-            .deserialize(toml::Deserializer::new(&text))
+            .deserialize(toml::Deserializer::new(text))
             .context("invalid TOML")?,
-        "csv" => read_csv(&text, &budget)?,
+        "csv" => read_csv(text, &budget)?,
         other => bail!("unsupported data source: {other}"),
     };
 
@@ -1787,6 +1789,29 @@ mod tests {
             std::fs::read_to_string(out).unwrap(),
             "items\n\"[{\"\"id\"\":1},2]\"\n"
         );
+    }
+
+    #[test]
+    fn utf8_bom_is_stripped_from_data_inputs() {
+        let opts = Options::default();
+        let cases = [
+            ("bom.csv", "\u{feff}id,name\n1,Alice\n"),
+            ("bom.json", "\u{feff}[{\"id\":1,\"name\":\"Alice\"}]"),
+            ("bom.yaml", "\u{feff}- id: 1\n  name: Alice\n"),
+            ("bom.toml", "\u{feff}[[items]]\nid = 1\nname = \"Alice\"\n"),
+        ];
+        for (name, contents) in cases {
+            let json = convert_text(name, contents, "json", &opts)
+                .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            let parsed: Value = serde_json::from_str(&json).unwrap();
+            let row = if name.ends_with(".toml") {
+                &parsed["items"][0]
+            } else {
+                &parsed[0]
+            };
+            assert_eq!(row["id"], 1, "{name}");
+            assert_eq!(row["name"], "Alice", "{name}");
+        }
     }
 
     #[test]

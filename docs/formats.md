@@ -41,7 +41,7 @@ There are no controls for metadata, color profiles, WebP quality, or animation p
 
 **Output targets:** `json`, `yaml`, `toml`, `csv`.
 
-Inputs are read as UTF-8 text and parsed into a `serde_json::Value`. The target serializer then writes that value. Original formatting, comments, and format-specific features are not preserved; conversions are not guaranteed to be lossless.
+Inputs are read as UTF-8 text (stripping any leading UTF-8 BOM) and parsed into a `serde_json::Value`. The target serializer then writes that value. Original formatting, comments, and format-specific features are not preserved; conversions are not guaranteed to be lossless.
 
 Duplicate keys in JSON or YAML objects, and duplicate CSV header names, are rejected with a `duplicate key` / `duplicate CSV header` error instead of silently keeping one value.
 
