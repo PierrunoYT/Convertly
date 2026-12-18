@@ -1045,13 +1045,22 @@ fn reveal(path: &Path) {
             .spawn();
     }
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("/usr/bin/open")
+    if let Ok(mut child) = std::process::Command::new("/usr/bin/open")
         .arg("-R")
         .arg(path)
-        .spawn();
+        .spawn()
+    {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(dir) = path.parent() {
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    if let Some(dir) = path.parent()
+        && let Ok(mut child) = std::process::Command::new("xdg-open").arg(dir).spawn()
+    {
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
     }
 }
 

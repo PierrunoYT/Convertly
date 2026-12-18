@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Reap spawned `open` / `xdg-open` child processes on a background thread on Unix so revealing converted files does not accumulate zombie processes.
 - Starting a new import clears any previous "import stopped" limit banner so it does not persist across subsequent clean imports.
 - Completed rows now disable their target dropdown and are skipped by **Convert all**, so a finished row's displayed target always matches its converted output.
 - **Convert** no longer waits for the startup FFmpeg check when the pending queue contains only pure-Rust image and data jobs.
