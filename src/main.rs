@@ -123,10 +123,15 @@ impl Batch {
         // Every queued source is protected, including completed rows, and so are the
         // outputs of completed rows. A source that cannot be inspected fails only its
         // own row (and is ignored if already done).
-        let (mut planner, errors) = output::OutputPlanner::new(
+        let planner = output::OutputPlanner::new(
             self.inputs.iter().map(PathBuf::as_path),
             self.completed_outputs.iter().map(PathBuf::as_path),
+            Arc::clone(&self.cancel),
         );
+        // Cancelled while protecting inputs: plan nothing; `poll` marks the rows.
+        let Ok((mut planner, errors)) = planner else {
+            return Vec::new();
+        };
         let mut errors: HashMap<usize, anyhow::Error> = errors.into_iter().collect();
         let mut jobs = Vec::new();
         for row in &self.rows {

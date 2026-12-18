@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -195,31 +196,39 @@ impl ProtectedInputs {
 pub struct OutputPlanner {
     inputs: Arc<ProtectedInputs>,
     reserved_paths: HashSet<OsString>,
+    /// Checked between filesystem operations, so cancelling a batch on a slow share
+    /// does not wait for planning to finish.
+    cancel: Arc<AtomicBool>,
 }
 
 impl OutputPlanner {
     /// Protects every input and the outputs of completed rows, and returns the inputs
     /// that could not be inspected, by position. Those rows should not be converted;
-    /// the others are unaffected.
+    /// the others are unaffected. Fails only when `cancel` is set: a partly protected
+    /// batch must not be planned.
     pub fn new<'a>(
         inputs: impl IntoIterator<Item = &'a Path>,
         completed_outputs: impl IntoIterator<Item = &'a Path>,
-    ) -> (Self, Vec<(usize, anyhow::Error)>) {
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(Self, Vec<(usize, anyhow::Error)>)> {
         let mut protected = ProtectedInputs::default();
         let mut errors = Vec::new();
         for (index, input) in inputs.into_iter().enumerate() {
+            ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
             if let Err(error) = protected.protect(input) {
                 errors.push((index, error.context(format!("{}", input.display()))));
             }
         }
         for output in completed_outputs {
+            ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
             protected.protect_output(output);
         }
         let planner = Self {
             inputs: Arc::new(protected),
             reserved_paths: HashSet::new(),
+            cancel,
         };
-        (planner, errors)
+        Ok((planner, errors))
     }
 
     pub fn plan(
@@ -244,6 +253,7 @@ impl OutputPlanner {
         let stem = input.file_stem().context("source has no file stem")?;
 
         for suffix in 0..MAX_NAME_ATTEMPTS {
+            ensure!(!self.cancel.load(Ordering::Relaxed), "cancelled");
             let mut name = stem.to_os_string();
             if suffix != 0 {
                 name.push(format!(" ({suffix})"));
@@ -479,9 +489,25 @@ mod tests {
     use std::io::Write;
 
     fn protect_all<'a>(inputs: impl IntoIterator<Item = &'a Path>) -> OutputPlanner {
-        let (planner, errors) = OutputPlanner::new(inputs, []);
+        let (planner, errors) = OutputPlanner::new(inputs, [], Arc::default()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         planner
+    }
+
+    #[test]
+    fn cancelling_stops_planning() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        fs::write(&input, b"{}").unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        assert!(OutputPlanner::new([input.as_path()], [], Arc::clone(&cancel)).is_err());
+        cancel.store(false, Ordering::Relaxed);
+        let (mut planner, _) =
+            OutputPlanner::new([input.as_path()], [], Arc::clone(&cancel)).unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        let error = planner.plan(&input, None, "yaml", false).err().unwrap();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     fn publish(plan: OutputPlan, bytes: &[u8]) -> Result<PathBuf> {
@@ -498,8 +524,12 @@ mod tests {
         let folder = dir.path().join("folder.json");
         fs::write(&good, b"{}").unwrap();
         fs::create_dir(&folder).unwrap();
-        let (mut planner, errors) =
-            OutputPlanner::new([missing.as_path(), good.as_path(), folder.as_path()], []);
+        let (mut planner, errors) = OutputPlanner::new(
+            [missing.as_path(), good.as_path(), folder.as_path()],
+            [],
+            Arc::default(),
+        )
+        .unwrap();
         let failed: Vec<usize> = errors.iter().map(|(index, _)| *index).collect();
         assert_eq!(failed, [0, 2]);
         assert!(format!("{:#}", errors[1].1).contains("not a regular file"));
@@ -532,7 +562,8 @@ mod tests {
         )
         .unwrap();
         // Retrying row b with overwrite enabled must pick another name.
-        let (mut planner, errors) = OutputPlanner::new(inputs(), [done.as_path()]);
+        let (mut planner, errors) =
+            OutputPlanner::new(inputs(), [done.as_path()], Arc::default()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let retry = planner.plan(&sources[1], Some(&out), "yaml", true).unwrap();
         assert_eq!(retry.path.file_name().unwrap(), "report (1).yaml");
@@ -541,7 +572,9 @@ mod tests {
 
         // A hard link to a completed output is protected by identity as well.
         fs::hard_link(&done, out.join("report (2).yaml")).unwrap();
-        let (mut planner, _) = OutputPlanner::new(inputs(), [done.as_path(), second.as_path()]);
+        let (mut planner, _) =
+            OutputPlanner::new(inputs(), [done.as_path(), second.as_path()], Arc::default())
+                .unwrap();
         let plan = planner.plan(&sources[1], Some(&out), "yaml", true).unwrap();
         assert_eq!(plan.path.file_name().unwrap(), "report (3).yaml");
     }
