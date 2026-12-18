@@ -656,8 +656,12 @@ impl App {
                     .iter()
                     .filter(|f| !matches!(f.status, Status::Done(_)))
                     .count();
-                // Wait for the FFmpeg check so media rows are not failed prematurely.
-                let ready = converter::ffmpeg_status().is_some();
+                let needs_ffmpeg = self.files.iter().any(|f| {
+                    !matches!(f.status, Status::Done(_))
+                        && (f.category.needs_ffmpeg() || converter::extension(&f.path) == "avif")
+                });
+                // Wait for the FFmpeg check only when pending rows need FFmpeg.
+                let ready = !needs_ffmpeg || converter::ffmpeg_status().is_some();
                 let convert = egui::Button::new(
                     RichText::new("Convert")
                         .size(16.0)
