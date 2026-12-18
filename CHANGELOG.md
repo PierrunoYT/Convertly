@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Clicking **Done** for outputs with long non-ASCII paths now opens Explorer: the 260-character path limit is measured in UTF-16 units instead of UTF-8 bytes, and names that need the `\\?\` prefix (trailing dots or spaces) keep it. A file manager that cannot be started is now reported instead of ignored.
 - After a cancelled or interrupted batch, the footer counts the rows marked `cancelled` (or `conversion did not finish`) as finished, so it reads "N of N files" like the queue.
 - Queue rows no longer jump while scrolling: the virtualized list now measures rows with the same 4-point spacing it draws them with.
 - TOML output and CSV cells with nested values are now charged to the data memory limit before they are built in memory, instead of only being capped at 1 GiB once written.

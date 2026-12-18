@@ -49,7 +49,7 @@ Use an output directory you trust. The application checks for changed directory 
 
 Click **Convert** to process pending and failed entries. Successfully completed entries are skipped, and their outputs are never chosen or replaced while they stay in the queue, even with overwriting enabled, so a retried row that would collide gets a numbered name instead. Conversion uses at most four background workers; most queue and option controls are disabled until the batch finishes, and dropped files are not added while running.
 
-Statuses are **Pending**, **Converting…**, **Done**, or **Failed**. Hover over **Failed** for its error text. Click **Done** to select the output in Explorer or Finder; on other Unix desktops the containing folder is opened with `xdg-open`.
+Statuses are **Pending**, **Converting…**, **Done**, or **Failed**. Hover over **Failed** for its error text. Click **Done** to select the output in Explorer or Finder; on other Unix desktops the containing folder is opened with `xdg-open`. If the file manager cannot be started, the reason is shown in red above the queue.
 
 The progress bar counts finished jobs, including failures (such as media rows rejected because FFmpeg is missing) and rows marked `cancelled` when a batch is cancelled; it is not a byte-level or per-file encoding progress indicator. After a batch, the bar keeps showing its result until the queue changes (adding, removing, or clearing files), then the footer shows the queue size again.
 

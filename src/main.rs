@@ -288,6 +288,8 @@ struct App {
     import: Option<Import>,
     report: ImportReport,
     summary: QueueSummary,
+    /// Why the file manager could not be opened for the last clicked output.
+    reveal_error: Option<String>,
 }
 
 impl App {
@@ -312,6 +314,7 @@ impl App {
             import: None,
             report: ImportReport::default(),
             summary: QueueSummary::default(),
+            reveal_error: None,
         }
     }
 
@@ -406,6 +409,9 @@ impl App {
     }
 
     fn import_status(&self, ui: &mut egui::Ui) {
+        if let Some(error) = &self.reveal_error {
+            ui.label(RichText::new(error).color(theme::RED));
+        }
         if let Some(import) = &self.import {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -935,7 +941,9 @@ impl App {
                                                 display_path(out).display()
                                             ));
                                         if done.clicked() {
-                                            reveal(out);
+                                            self.reveal_error = reveal(out).err().map(|error| {
+                                                format!("cannot show the output: {error}")
+                                            });
                                         }
                                     }
                                     Status::Failed(err) => {
@@ -1080,23 +1088,29 @@ fn catch_panic<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
 fn display_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     if let Some(text) = path.to_str() {
-        // Plain paths of MAX_PATH length or more need the prefix.
-        if text.len() < 260 {
-            if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-                return PathBuf::from(format!(r"\\{rest}"));
-            }
-            if let Some(rest) = text.strip_prefix(r"\\?\")
-                && rest.as_bytes().get(1) == Some(&b':')
-            {
-                return PathBuf::from(rest);
-            }
+        let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            Some(format!(r"\\{rest}"))
+        } else {
+            text.strip_prefix(r"\\?\")
+                .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+                .map(str::to_owned)
+        };
+        // Plain paths of MAX_PATH (UTF-16 units) or more need the prefix, and so do
+        // names Windows would alter without it (trailing dots or spaces).
+        if let Some(plain) = plain
+            && plain.encode_utf16().count() < 260
+            && !plain
+                .split('\\')
+                .any(|name| name.ends_with('.') || name.ends_with(' '))
+        {
+            return PathBuf::from(plain);
         }
     }
     path.to_path_buf()
 }
 
 /// Open the system file manager with the converted file selected.
-fn reveal(path: &Path) {
+fn reveal(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1104,28 +1118,30 @@ fn reveal(path: &Path) {
         let windows = std::env::var_os("SystemRoot")
             .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         // Explorer splits arguments on commas; quote the path (it cannot contain `"`).
-        let _ = std::process::Command::new(windows.join("explorer.exe"))
+        // Explorer's exit code does not report success, so only launching is checked.
+        std::process::Command::new(windows.join("explorer.exe"))
             .raw_arg(format!("/select,\"{}\"", display_path(path).display()))
-            .spawn();
+            .spawn()?;
     }
     #[cfg(target_os = "macos")]
-    if let Ok(mut child) = std::process::Command::new("/usr/bin/open")
-        .arg("-R")
-        .arg(path)
-        .spawn()
     {
+        let mut child = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path)
+            .spawn()?;
         thread::spawn(move || {
             let _ = child.wait();
         });
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if let Some(dir) = path.parent()
-        && let Ok(mut child) = std::process::Command::new("xdg-open").arg(dir).spawn()
     {
+        let dir = path.parent().unwrap_or(path);
+        let mut child = std::process::Command::new("xdg-open").arg(dir).spawn()?;
         thread::spawn(move || {
             let _ = child.wait();
         });
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1180,5 +1196,14 @@ mod tests {
         let long = format!(r"\\?\C:\{}", "a".repeat(300));
         assert_eq!(display_path(Path::new(&long)), Path::new(&long));
         assert_eq!(display_path(Path::new(r"C:\plain")), Path::new(r"C:\plain"));
+        // MAX_PATH counts UTF-16 units: 200 accented letters are 400 UTF-8 bytes.
+        let accented = format!(r"C:\{}.png", "é".repeat(200));
+        assert_eq!(
+            display_path(Path::new(&format!(r"\\?\{accented}"))),
+            Path::new(&accented)
+        );
+        // Without the prefix Windows would drop the trailing dot.
+        let dotted = r"\\?\C:\dir.\a.png";
+        assert_eq!(display_path(Path::new(dotted)), Path::new(dotted));
     }
 }
