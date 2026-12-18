@@ -164,6 +164,19 @@ impl ProtectedInputs {
         Ok(())
     }
 
+    /// A completed row's output is never chosen or replaced while the row stays
+    /// queued, so retrying failed rows cannot overwrite it. An output that was moved
+    /// or cannot be inspected keeps only its name reserved.
+    fn protect_output(&mut self, output: &Path) {
+        self.paths.insert(path_key(output));
+        if let Ok(resolved) = output.canonicalize() {
+            self.paths.insert(path_key(&resolved));
+        }
+        if let Ok(Some(key)) = FileKey::of_path(output) {
+            self.files.insert(key.object());
+        }
+    }
+
     fn contains(&self, path: &Path) -> Result<bool> {
         if self.paths.contains(&path_key(path)) {
             return Ok(true);
@@ -178,17 +191,19 @@ impl ProtectedInputs {
     }
 }
 
-/// One planner per batch, including inputs belonging to completed rows.
+/// One planner per batch, including the inputs and outputs of completed rows.
 pub struct OutputPlanner {
     inputs: Arc<ProtectedInputs>,
     reserved_paths: HashSet<OsString>,
 }
 
 impl OutputPlanner {
-    /// Protects every input and returns the ones that could not be inspected, by
-    /// position. Those rows should not be converted; the others are unaffected.
+    /// Protects every input and the outputs of completed rows, and returns the inputs
+    /// that could not be inspected, by position. Those rows should not be converted;
+    /// the others are unaffected.
     pub fn new<'a>(
         inputs: impl IntoIterator<Item = &'a Path>,
+        completed_outputs: impl IntoIterator<Item = &'a Path>,
     ) -> (Self, Vec<(usize, anyhow::Error)>) {
         let mut protected = ProtectedInputs::default();
         let mut errors = Vec::new();
@@ -196,6 +211,9 @@ impl OutputPlanner {
             if let Err(error) = protected.protect(input) {
                 errors.push((index, error.context(format!("{}", input.display()))));
             }
+        }
+        for output in completed_outputs {
+            protected.protect_output(output);
         }
         let planner = Self {
             inputs: Arc::new(protected),
@@ -453,7 +471,7 @@ mod tests {
     use std::io::Write;
 
     fn protect_all<'a>(inputs: impl IntoIterator<Item = &'a Path>) -> OutputPlanner {
-        let (planner, errors) = OutputPlanner::new(inputs);
+        let (planner, errors) = OutputPlanner::new(inputs, []);
         assert!(errors.is_empty(), "{errors:?}");
         planner
     }
@@ -473,7 +491,7 @@ mod tests {
         fs::write(&good, b"{}").unwrap();
         fs::create_dir(&folder).unwrap();
         let (mut planner, errors) =
-            OutputPlanner::new([missing.as_path(), good.as_path(), folder.as_path()]);
+            OutputPlanner::new([missing.as_path(), good.as_path(), folder.as_path()], []);
         let failed: Vec<usize> = errors.iter().map(|(index, _)| *index).collect();
         assert_eq!(failed, [0, 2]);
         assert!(format!("{:#}", errors[1].1).contains("not a regular file"));
@@ -482,6 +500,42 @@ mod tests {
         // A failed row's own name is still reserved.
         let plan = planner.plan(&good, None, "json", false).unwrap();
         assert_ne!(plan.path.file_name().unwrap(), "missing.json");
+    }
+
+    #[test]
+    fn retry_does_not_replace_a_completed_rows_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let sources: Vec<PathBuf> = ["a", "b"]
+            .iter()
+            .map(|folder| {
+                fs::create_dir(dir.path().join(folder)).unwrap();
+                let path = dir.path().join(folder).join("report.json");
+                fs::write(&path, b"{}").unwrap();
+                path
+            })
+            .collect();
+        let inputs = || sources.iter().map(PathBuf::as_path);
+        // First batch: row a publishes `report.yaml`, row b fails.
+        let mut planner = protect_all(inputs());
+        let done = publish(
+            planner.plan(&sources[0], Some(&out), "yaml", true).unwrap(),
+            b"first",
+        )
+        .unwrap();
+        // Retrying row b with overwrite enabled must pick another name.
+        let (mut planner, errors) = OutputPlanner::new(inputs(), [done.as_path()]);
+        assert!(errors.is_empty(), "{errors:?}");
+        let retry = planner.plan(&sources[1], Some(&out), "yaml", true).unwrap();
+        assert_eq!(retry.path.file_name().unwrap(), "report (1).yaml");
+        let second = publish(retry, b"second").unwrap();
+        assert_eq!(fs::read(&done).unwrap(), b"first");
+
+        // A hard link to a completed output is protected by identity as well.
+        fs::hard_link(&done, out.join("report (2).yaml")).unwrap();
+        let (mut planner, _) = OutputPlanner::new(inputs(), [done.as_path(), second.as_path()]);
+        let plan = planner.plan(&sources[1], Some(&out), "yaml", true).unwrap();
+        assert_eq!(plan.path.file_name().unwrap(), "report (3).yaml");
     }
 
     #[test]

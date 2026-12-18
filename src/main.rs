@@ -93,6 +93,8 @@ struct Row {
 struct Batch {
     /// Every queued source, including completed rows, by row index.
     inputs: Vec<PathBuf>,
+    /// Outputs of completed rows, which this batch must not replace.
+    completed_outputs: Vec<PathBuf>,
     rows: Vec<Row>,
     out_dir: Option<PathBuf>,
     opts: Options,
@@ -118,10 +120,13 @@ impl Batch {
 
     /// Rows that cannot be planned finish at once with their error.
     fn plan(&self, tx: &Sender<Msg>) -> Vec<Job> {
-        // Every queued source is protected, including completed rows. A source that
-        // cannot be inspected fails only its own row (and is ignored if already done).
-        let (mut planner, errors) =
-            output::OutputPlanner::new(self.inputs.iter().map(PathBuf::as_path));
+        // Every queued source is protected, including completed rows, and so are the
+        // outputs of completed rows. A source that cannot be inspected fails only its
+        // own row (and is ignored if already done).
+        let (mut planner, errors) = output::OutputPlanner::new(
+            self.inputs.iter().map(PathBuf::as_path),
+            self.completed_outputs.iter().map(PathBuf::as_path),
+        );
         let mut errors: HashMap<usize, anyhow::Error> = errors.into_iter().collect();
         let mut jobs = Vec::new();
         for row in &self.rows {
@@ -413,6 +418,14 @@ impl App {
         self.cancel = Arc::new(AtomicBool::new(false));
         let batch = Batch {
             inputs: self.files.iter().map(|f| f.path.clone()).collect(),
+            completed_outputs: self
+                .files
+                .iter()
+                .filter_map(|f| match &f.status {
+                    Status::Done(output) => Some(output.clone()),
+                    _ => None,
+                })
+                .collect(),
             rows,
             out_dir: self.out_dir.clone(),
             opts: self.opts.clone(),

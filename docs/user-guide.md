@@ -47,7 +47,7 @@ Use an output directory you trust. The application checks for changed directory 
 
 ## Convert and inspect results
 
-Click **Convert** to process pending and failed entries. Successfully completed entries are skipped. Conversion uses at most four background workers; most queue and option controls are disabled until the batch finishes, and dropped files are not added while running.
+Click **Convert** to process pending and failed entries. Successfully completed entries are skipped, and their outputs are never chosen or replaced while they stay in the queue, even with overwriting enabled, so a retried row that would collide gets a numbered name instead. Conversion uses at most four background workers; most queue and option controls are disabled until the batch finishes, and dropped files are not added while running.
 
 Statuses are **Pending**, **Converting…**, **Done**, or **Failed**. Hover over **Failed** for its error text. Click **Done** to select the output in Explorer or Finder; on other Unix desktops the containing folder is opened with `xdg-open`.
 

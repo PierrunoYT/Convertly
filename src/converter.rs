@@ -1251,7 +1251,7 @@ mod tests {
         target: &str,
         opts: &Options,
     ) -> Result<PathBuf> {
-        let (mut planner, errors) = OutputPlanner::new([input]);
+        let (mut planner, errors) = OutputPlanner::new([input], []);
         if let Some((_, error)) = errors.into_iter().next() {
             return Err(error);
         }
@@ -1916,7 +1916,7 @@ mod tests {
         let yaml = dir.path().join("batch.yaml");
         std::fs::write(&json, r#"{"origin":"A"}"#).unwrap();
         std::fs::write(&yaml, "origin: B\n").unwrap();
-        let (mut planner, errors) = OutputPlanner::new([json.as_path(), yaml.as_path()]);
+        let (mut planner, errors) = OutputPlanner::new([json.as_path(), yaml.as_path()], []);
         assert!(errors.is_empty());
         let json_plan = planner.plan(&json, None, "yaml", true).unwrap();
         let yaml_plan = planner.plan(&yaml, None, "json", true).unwrap();
@@ -2118,7 +2118,7 @@ mod tests {
             .success();
         assert!(ok);
         let out = dir.path().join("out");
-        let (mut planner, errors) = OutputPlanner::new([src.as_path()]);
+        let (mut planner, errors) = OutputPlanner::new([src.as_path()], []);
         assert!(errors.is_empty());
         let plan = planner.plan(&src, Some(&out), "webm", false).unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
