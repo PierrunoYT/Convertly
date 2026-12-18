@@ -20,7 +20,7 @@ For audio/video support, install FFmpeg with the codecs listed in the [format re
 
 Imports run in the background: the toolbar shows **Scanning… N files found** with a **Cancel** button, and queue controls and **Convert** are disabled until the scan finishes. Directory entries are visited in sorted order. Files with unrecognized extensions are skipped. Adding an identical path already in the queue has no effect. Paths are not canonicalized, so alternate paths to the same file are not reliably deduplicated.
 
-Symbolic links and junctions **inside** a folder are not followed, so link cycles cannot hang the import and links cannot pull in files from elsewhere. A folder or file you pick or drop yourself is used even if it is a link. Folders nested more than 64 levels deep are skipped, and a single import stops after 100,000 files or 20,000 folders. Special files (devices, pipes, sockets) are reported as errors instead of being queued.
+Symbolic links and junctions **inside** a folder are not followed, so link cycles cannot hang the import and links cannot pull in files from elsewhere. A folder or file you pick or drop yourself is used even if it is a link. Folders nested more than 64 levels deep are skipped, and a single import stops after 100,000 queued files, 20,000 folders, or 500,000 visited entries. Special files (devices, pipes, sockets) are reported as errors instead of being queued.
 
 After an import, the toolbar summarizes what was not queued: unsupported files, links not followed, folders nested too deeply, a stop message if a limit was hit, and the number of import errors. Hover the error count to see the affected paths.
 

@@ -9,6 +9,9 @@ use crate::converter::{self, Category};
 
 pub struct Limits {
     pub max_files: usize,
+    /// Total paths visited (including unsupported files, links, and folders) so a
+    /// non-media tree cannot flood the UI channel before `max_files` or `max_dirs`.
+    pub max_entries: usize,
     pub max_dirs: usize,
     pub max_depth: usize,
 }
@@ -17,6 +20,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_files: 100_000,
+            max_entries: 500_000,
             max_dirs: 20_000,
             max_depth: 64,
         }
@@ -47,11 +51,19 @@ pub fn scan(
     mut emit: impl FnMut(Event),
 ) {
     let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().rev().map(|r| (r, 0)).collect();
-    let (mut files, mut dirs) = (0, 0);
+    let (mut files, mut dirs, mut entries_seen) = (0, 0, 0);
     while let Some((path, depth)) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
+        if entries_seen == limits.max_entries {
+            emit(Event::Stopped(format!(
+                "import stopped: entry limit of {} reached",
+                limits.max_entries
+            )));
+            return;
+        }
+        entries_seen += 1;
         let metadata = if depth == 0 {
             fs::metadata(&path)
         } else {
@@ -89,6 +101,9 @@ pub fn scan(
             };
             let mut children = Vec::new();
             for entry in entries {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
                 match entry {
                     Ok(entry) => children.push(entry.path()),
                     Err(error) => emit(Event::Error(path.clone(), error)),
@@ -273,6 +288,18 @@ mod tests {
         };
         let report = run(vec![dir.path().to_owned()], &limits);
         assert!(report.stopped.unwrap().contains("folder limit of 1"));
+
+        let unsupported_dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            touch(&unsupported_dir.path().join(format!("{i}.txt")));
+        }
+        let limits = Limits {
+            max_entries: 3,
+            ..Limits::default()
+        };
+        let report = run(vec![unsupported_dir.path().to_owned()], &limits);
+        assert_eq!(report.skipped.len(), 2); // root dir + 2 files = 3 entries
+        assert!(report.stopped.unwrap().contains("entry limit of 3"));
     }
 
     #[test]

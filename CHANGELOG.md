@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Folder import now bounds total visited entries (500,000) so scanning huge non-media trees cannot flood the UI channel, and checks cancellation while reading directory entries.
 - Image jobs now honor cancellation while waiting for the memory budget and between decode, resize, and encode; JPEG flattening avoids per-pixel dynamic dispatch and redundant copies, and opaque grayscale AVIF output encodes RGB without an extra alpha plane.
 - Structured-data inputs now strip a leading UTF-8 BOM (such as Excel-exported CSVs) instead of failing to parse or prefixing the first column name with `\u{feff}`.
 - `run_ffmpeg` now joins its stdout/stderr reader threads on cancel or timeout and reads progress stdout as raw bytes instead of UTF-8 lines.
