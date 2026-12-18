@@ -1089,9 +1089,9 @@ fn infer_scalar(s: &str) -> Value {
     }
     let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
     let integer_like = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-    // Identifiers such as "00042" keep their leading zeros.
-    let leading_zero =
-        digits.len() > 1 && digits.starts_with('0') && digits.as_bytes()[1].is_ascii_digit();
+    // Integer identifiers such as "00042" keep their leading zeros; floats such as
+    // "00.5" are ordinary numbers.
+    let leading_zero = integer_like && digits.len() > 1 && digits.starts_with('0');
     if !leading_zero {
         if let Ok(i) = s.parse::<i64>() {
             return Value::from(i);
@@ -2585,7 +2585,7 @@ mod tests {
 
     #[test]
     fn csv_scalars_keep_exact_integers_and_identifiers() {
-        let csv = "v\n00042\n-007\n0\n-7\n+5\n18446744073709551615\n18446744073709551616\n0.5\n1e3\n1e400\ntrue\n";
+        let csv = "v\n00042\n-007\n0\n-7\n+5\n18446744073709551615\n18446744073709551616\n0.5\n1e3\n1e400\ntrue\n00.5\n01e3\n";
         let json = convert_text("in.csv", csv, "json", &Options::default()).unwrap();
         let rows: Value = serde_json::from_str(&json).unwrap();
         let values: Vec<&Value> = rows.as_array().unwrap().iter().map(|r| &r["v"]).collect();
@@ -2603,6 +2603,8 @@ mod tests {
                 &Value::from(1000.0),
                 &Value::from("1e400"),
                 &Value::from(true),
+                &Value::from(0.5),
+                &Value::from(1000.0),
             ]
         );
     }

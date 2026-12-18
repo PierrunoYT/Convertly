@@ -80,7 +80,7 @@ The first record supplies headers. Each remaining record becomes an object in an
 Each field is inferred in this order:
 
 1. Empty string → null.
-2. Integer with a leading zero (`00123`, `-007`) → string, so identifiers keep their formatting.
+2. Integer with a leading zero (`00123`, `-007`) → string, so identifiers keep their formatting. Floats with leading zeros (`00.5`, `01e3`) are ordinary numbers.
 3. Valid signed or unsigned 64-bit integer → number.
 4. Other integer text (too large for 64 bits) → string, so it is not rounded.
 5. Valid finite floating-point number (`0.5`, `1e3`) → number.
