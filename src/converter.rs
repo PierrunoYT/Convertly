@@ -1376,7 +1376,12 @@ fn convert_media(input: &Path, output: &Path, target: &str, cancel: &AtomicBool)
     if target == "gif" {
         convert_gif(ffmpeg, input, output, cancel)?;
     } else {
-        run_ffmpeg(ffmpeg, &[input], ffmpeg_args(target), output, cancel)?;
+        // `libwebp_anim` assembles the whole animation at the end, so its progress
+        // reports stay at frame 0 until then; like the GIF palette pass, it has no
+        // stall timeout.
+        let stall_timeout = (target != "webp").then_some(FFMPEG_STALL_TIMEOUT);
+        let args = ffmpeg_args(target);
+        run_ffmpeg(ffmpeg, &[input], args, output, stall_timeout, cancel)?;
     }
     ensure!(
         std::fs::metadata(output)?.len() > 0,
@@ -1403,7 +1408,10 @@ fn convert_gif(
         .context("cannot create GIF palette file")?;
     let palettegen = format!("{ANIMATION_FILTER},palettegen");
     let args = ["-an", "-vf", &palettegen, "-frames:v", "1", "-update", "1"];
-    run_ffmpeg(ffmpeg, &[input], &args, palette.path(), cancel)
+    // FFmpeg reports progress only once every output has started, and `palettegen`
+    // produces its single frame at the end, so this pass reports nothing until it
+    // finishes. A stall timeout would stop long videos; it can still be cancelled.
+    run_ffmpeg(ffmpeg, &[input], &args, palette.path(), None, cancel)
         .context("cannot generate GIF palette")?;
     let palette = FfmpegInput {
         path: palette.path(),
@@ -1412,7 +1420,14 @@ fn convert_gif(
     };
     let paletteuse = format!("[0:v]{ANIMATION_FILTER}[frames];[frames][1:v]paletteuse");
     let args = ["-an", "-filter_complex", &paletteuse, "-loop", "0"];
-    run_ffmpeg(ffmpeg, &[input, palette], &args, output, cancel)
+    run_ffmpeg(
+        ffmpeg,
+        &[input, palette],
+        &args,
+        output,
+        Some(FFMPEG_STALL_TIMEOUT),
+        cancel,
+    )
 }
 
 /// `-abort_on empty_output_stream` fails a job when any output stream (such as the
@@ -1546,7 +1561,15 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
         demuxers: "mov",
         options: &["-max_pixels", &max_pixels],
     };
-    run_ffmpeg(ffmpeg, &[input], &args, png.path(), cancel).context("cannot decode AVIF")?;
+    run_ffmpeg(
+        ffmpeg,
+        &[input],
+        &args,
+        png.path(),
+        Some(FFMPEG_STALL_TIMEOUT),
+        cancel,
+    )
+    .context("cannot decode AVIF")?;
     let size = std::fs::metadata(png.path())?.len();
     ensure!(size > 0, "cannot decode AVIF: FFmpeg produced no image");
     ensure!(
@@ -1555,6 +1578,40 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
         MAX_IMAGE_PIXELS / 1_000_000
     );
     Ok(png)
+}
+
+/// Longest `-progress` line kept; real lines are a few dozen bytes.
+const MAX_PROGRESS_LINE: usize = 256;
+
+/// Watches FFmpeg's periodic `-progress` reports. They repeat unchanged values while
+/// a job is stuck, so only a change in frames, output time, or output size (or the
+/// final report) counts as progress.
+#[derive(Default)]
+struct ProgressTracker {
+    /// Last value of each key in `PROGRESS_KEYS`.
+    values: [Vec<u8>; 3],
+}
+
+const PROGRESS_KEYS: [&[u8]; 3] = [b"frame=", b"out_time_us=", b"total_size="];
+
+impl ProgressTracker {
+    fn advanced(&mut self, line: &[u8]) -> bool {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line == b"progress=end" {
+            return true;
+        }
+        for (key, last) in PROGRESS_KEYS.iter().zip(&mut self.values) {
+            if let Some(value) = line.strip_prefix(*key) {
+                if value == last.as_slice() || value == b"N/A" {
+                    return false;
+                }
+                last.clear();
+                last.extend_from_slice(value);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// One FFmpeg input: only the `file` protocol and the listed demuxers may open it.
@@ -1566,11 +1623,14 @@ struct FfmpegInput<'a> {
     options: &'a [&'a str],
 }
 
+/// `stall_timeout` stops FFmpeg when its progress reports stop advancing for that
+/// long; `None` for passes that cannot report progress.
 fn run_ffmpeg(
     ffmpeg: &Path,
     inputs: &[FfmpegInput],
     args: &[&str],
     output: &Path,
+    stall_timeout: Option<Duration>,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let mut command = ffmpeg_command(ffmpeg);
@@ -1596,20 +1656,35 @@ fn run_ffmpeg(
         .spawn()
         .context("failed to run ffmpeg")?;
 
-    // Progress output on stdout shows the job is alive; stderr keeps only its tail.
+    // FFmpeg's progress reports on stdout show whether the job advances; stderr keeps
+    // only its tail.
     let started = Instant::now();
     let last_progress = Arc::new(AtomicU64::new(0));
     let mut stdout = child.stdout.take().context("ffmpeg stdout")?;
     let progress = {
         let last_progress = Arc::clone(&last_progress);
         thread::spawn(move || {
+            let mut tracker = ProgressTracker::default();
+            let mut line = Vec::with_capacity(MAX_PROGRESS_LINE);
             let mut chunk = [0u8; 4096];
             while let Ok(read) = stdout.read(&mut chunk) {
                 if read == 0 {
                     break;
                 }
-                let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                last_progress.store(elapsed, Ordering::Relaxed);
+                for &byte in &chunk[..read] {
+                    if byte != b'\n' {
+                        if line.len() < MAX_PROGRESS_LINE {
+                            line.push(byte);
+                        }
+                        continue;
+                    }
+                    if tracker.advanced(&line) {
+                        let elapsed =
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        last_progress.store(elapsed, Ordering::Relaxed);
+                    }
+                    line.clear();
+                }
             }
         })
     };
@@ -1642,10 +1717,12 @@ fn run_ffmpeg(
         let since_progress = started
             .elapsed()
             .saturating_sub(Duration::from_millis(last_progress.load(Ordering::Relaxed)));
-        if since_progress > FFMPEG_STALL_TIMEOUT {
+        if let Some(timeout) = stall_timeout
+            && since_progress > timeout
+        {
             break Err(anyhow!(
                 "ffmpeg made no progress for {} minutes",
-                FFMPEG_STALL_TIMEOUT.as_secs() / 60
+                timeout.as_secs() / 60
             ));
         }
         thread::sleep(Duration::from_millis(100));
@@ -2612,6 +2689,30 @@ mod tests {
     }
 
     #[test]
+    fn repeated_progress_reports_are_not_progress() {
+        let mut tracker = ProgressTracker::default();
+        let report = |tracker: &mut ProgressTracker, lines: &[&str]| {
+            lines
+                .iter()
+                .filter(|line| tracker.advanced(line.as_bytes()))
+                .count()
+        };
+        let first = [
+            "frame=10",
+            "fps=0.0",
+            "out_time_us=1000",
+            "total_size=48",
+            "progress=continue",
+        ];
+        assert_eq!(report(&mut tracker, &first), 3);
+        // A stuck job keeps printing the same numbers.
+        assert_eq!(report(&mut tracker, &first), 0);
+        assert_eq!(report(&mut tracker, &["out_time_us=N/A", "frame=10\r"]), 0);
+        assert_eq!(report(&mut tracker, &["frame=11"]), 1);
+        assert_eq!(report(&mut tracker, &["progress=end"]), 1);
+    }
+
+    #[test]
     fn media_without_samples_is_rejected() {
         if ffmpeg_path().is_none() {
             require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
@@ -2706,7 +2807,8 @@ mod tests {
                 demuxers: MEDIA_DEMUXERS,
                 options: &[],
             };
-            run_ffmpeg(&wrapper, &[input], ffmpeg_args("webm"), &output, &flag)
+            let args = ffmpeg_args("webm");
+            run_ffmpeg(&wrapper, &[input], args, &output, None, &flag)
         });
         thread::sleep(Duration::from_millis(500));
         cancel.store(true, Ordering::Relaxed);
