@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- `run_ffmpeg` now joins its stdout/stderr reader threads on cancel or timeout and reads progress stdout as raw bytes instead of UTF-8 lines.
 - H.264 video targets (`mp4`, `mov`, `m4v`, `mkv`, `ts`, `flv`) now pad odd widths/heights by 1 pixel so `yuv420p` encoding succeeds on odd-dimension inputs, and `mkv` now uses `yuv420p` and `medium` preset like the other H.264 targets.
 - FFmpeg lookup now continues searching later `PATH` entries (and macOS Homebrew fallbacks) if an earlier `ffmpeg` file is non-executable or fails `-version`.
 - `convertly-file-id` on Windows now requires `AsHandle` instead of `AsRawHandle` to enforce Rust I/O safety, and adds a Linux `generation()` unit test.

@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1142,15 +1142,16 @@ fn run_ffmpeg(
         .spawn()
         .context("failed to run ffmpeg")?;
 
-    // Progress lines on stdout show the job is alive; stderr keeps only its tail.
+    // Progress output on stdout shows the job is alive; stderr keeps only its tail.
     let started = Instant::now();
     let last_progress = Arc::new(AtomicU64::new(0));
-    let stdout = child.stdout.take().context("ffmpeg stdout")?;
+    let mut stdout = child.stdout.take().context("ffmpeg stdout")?;
     let progress = {
         let last_progress = Arc::clone(&last_progress);
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                if line.is_err() {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stdout.read(&mut chunk) {
+                if read == 0 {
                     break;
                 }
                 let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1196,6 +1197,8 @@ fn run_ffmpeg(
         Ok(status) => status,
         Err(error) => {
             kill_tree(&mut child);
+            let _ = progress.join();
+            let _ = errors.join();
             return Err(error);
         }
     };
