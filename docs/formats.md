@@ -141,6 +141,7 @@ The backend executes the equivalent of:
 
 ```text
 ffmpeg -y -nostdin -hide_banner -loglevel error -progress pipe:1 \
+       -max_error_rate 0.1 -abort_on empty_output_stream \
        -protocol_whitelist file -format_whitelist DEMUXERS \
        -i INPUT [target preset arguments] STAGED_OUTPUT
 ```
@@ -153,4 +154,6 @@ FFmpeg is the first `ffmpeg` (`ffmpeg.exe` on Windows) found in an **absolute** 
 
 Jobs can be cancelled from the UI. A job is also stopped if FFmpeg reports no progress for 5 minutes. Only the last 64 KiB of FFmpeg's error output is kept.
 
-The `-y` flag permits FFmpeg to write only its owned temporary output, whose suffix matches the target format. On nonzero exit, the backend reports the last nonempty stderr line and staging is cleaned up. The final destination is published after success through the same no-clobber/replacement policy as image and data conversions; failed input parsing does not delete an old destination.
+The `-y` flag permits FFmpeg to write only its owned temporary output, whose suffix matches the target format. On nonzero exit, the backend reports the last nonempty stderr line and staging is cleaned up.
+
+A successful exit is not enough to publish. The job fails if more than 10% of the input frames fail to decode (`-max_error_rate 0.1`; FFmpeg's default tolerates two thirds), if any output stream receives nothing (`-abort_on empty_output_stream`; older FFmpeg builds without that flag get `empty_output`, which fails when no stream receives anything), or if the staged file is empty. Such outputs would otherwise be empty or header-only files, or partial conversions of damaged input. Encoders that write a closing packet even without input (FLAC) can still produce a header-only file from an input without samples. The final destination is published after success through the same no-clobber/replacement policy as image and data conversions; failed input parsing does not delete an old destination.

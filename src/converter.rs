@@ -900,6 +900,9 @@ const MEDIA_DEMUXERS: &str = "aac,ac3,aiff,asf,au,avi,caf,dts,dv,eac3,flac,flv,m
 const FFMPEG_STALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Only the end of FFmpeg's error output is shown, so only the end is kept.
 const MAX_FFMPEG_STDERR: usize = 64 * 1024;
+/// Fraction of input frames that may fail to decode before FFmpeg fails the job
+/// instead of publishing a damaged result. FFmpeg's own default is 2/3.
+const FFMPEG_MAX_ERROR_RATE: &str = "0.1";
 
 static FFMPEG: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -1099,7 +1102,38 @@ fn convert_media(input: &Path, output: &Path, target: &str, cancel: &AtomicBool)
         ffmpeg_args(target),
         output,
         cancel,
-    )
+    )?;
+    ensure!(
+        std::fs::metadata(output)?.len() > 0,
+        "ffmpeg produced an empty file"
+    );
+    Ok(())
+}
+
+/// `-abort_on empty_output_stream` fails a job when any output stream (such as the
+/// audio track of a video) received nothing. Older FFmpeg builds only know
+/// `empty_output`, which fails when no stream received anything.
+fn abort_on_flags(ffmpeg: &Path) -> &'static str {
+    static FLAGS: OnceLock<&'static str> = OnceLock::new();
+    FLAGS.get_or_init(|| {
+        let supported = ffmpeg_command(ffmpeg)
+            .args([
+                "-hide_banner",
+                "-abort_on",
+                "empty_output_stream",
+                "-version",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if supported {
+            "empty_output_stream"
+        } else {
+            "empty_output"
+        }
+    })
 }
 
 /// Largest decoded AVIF accepted: the pixel limit at 16-bit RGBA, before compression.
@@ -1149,6 +1183,8 @@ fn run_ffmpeg(
     let mut child = ffmpeg_command(ffmpeg)
         .args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
         .args(["-progress", "pipe:1"])
+        .args(["-max_error_rate", FFMPEG_MAX_ERROR_RATE])
+        .args(["-abort_on", abort_on_flags(ffmpeg)])
         .args(["-protocol_whitelist", "file", "-format_whitelist", demuxers])
         .arg("-i")
         .arg(input)
@@ -1953,6 +1989,36 @@ mod tests {
         assert!(convert_to(&input, dir.path(), Category::Video, "wav", &opts).is_err());
         assert_eq!(std::fs::read(output).unwrap(), b"previous audio");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn media_without_samples_is_rejected() {
+        if ffmpeg_path().is_none() {
+            require_unset("CONVERTLY_REQUIRE_FFMPEG", "ffmpeg is unavailable");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // A valid WAV header with an empty data chunk: without `-abort_on`, FFmpeg
+        // exits successfully after writing a header-only file.
+        let input = dir.path().join("empty.wav");
+        let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        wav.extend_from_slice(b"\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data\0\0\0\0");
+        std::fs::write(&input, wav).unwrap();
+        let opts = Options {
+            overwrite: true,
+            ..Options::default()
+        };
+        for target in ["mp3", "wav"] {
+            let output = dir.path().join(format!("empty.{target}"));
+            std::fs::write(&output, b"previous audio").unwrap();
+            let error =
+                convert_to(&input, dir.path(), Category::Audio, target, &opts).expect_err(target);
+            assert!(
+                format!("{error:#}").contains("ffmpeg"),
+                "{target}: {error:#}"
+            );
+            assert_eq!(std::fs::read(output).unwrap(), b"previous audio");
+        }
     }
 
     #[test]
