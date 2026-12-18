@@ -640,6 +640,7 @@ fn parse_data(
 fn parse_with(budget: &ValueBudget, kind: &str, text: &str) -> Result<Value> {
     match kind {
         "json" => {
+            check_json_integers(text)?;
             let mut de = serde_json::Deserializer::from_str(text);
             budget
                 .seed()
@@ -665,6 +666,45 @@ fn parse_with(budget: &ValueBudget, kind: &str, text: &str) -> Result<Value> {
         "csv" => read_csv(text, budget),
         other => bail!("unsupported data source: {other}"),
     }
+}
+
+/// `serde_json` turns integers beyond the 64-bit range into `f64` before any visitor
+/// sees them, silently rounding identifiers such as `18446744073709551617`. Rejects
+/// them instead. Outside strings, a JSON token starting with `-` or a digit is a
+/// number; malformed tokens are left to the parser.
+fn check_json_integers(text: &str) -> Result<()> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                {
+                    i += 1;
+                }
+                let token = &text[start..i];
+                let digits = token.strip_prefix('-').unwrap_or(token);
+                if !digits.is_empty()
+                    && digits.bytes().all(|b| b.is_ascii_digit())
+                    && token.parse::<i64>().is_err()
+                    && token.parse::<u64>().is_err()
+                {
+                    bail!("integer {token} is outside the 64-bit range and would lose precision");
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(())
 }
 
 fn budget_exceeded() -> String {
@@ -2094,6 +2134,23 @@ mod tests {
         let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn integers_beyond_64_bits_are_rejected() {
+        let opts = Options::default();
+        for json in [
+            r#"{"id": 18446744073709551616}"#,
+            r#"[1, -9223372036854775809]"#,
+        ] {
+            let error = convert_text("big.json", json, "yaml", &opts).unwrap_err();
+            assert!(format!("{error:#}").contains("64-bit range"), "{error:#}");
+        }
+        // Limits themselves, floats, and digits inside strings are fine.
+        let json = r#"{"max": 18446744073709551615, "min": -9223372036854775808,
+            "float": 1.8446744073709552e19, "text": "18446744073709551616 \" 1e999"}"#;
+        let yaml = convert_text("ok.json", json, "yaml", &opts).unwrap();
+        assert!(yaml.contains("18446744073709551615"), "{yaml}");
     }
 
     #[test]

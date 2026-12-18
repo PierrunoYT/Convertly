@@ -49,7 +49,7 @@ Duplicate keys in JSON or YAML objects, and duplicate CSV header names, are reje
 
 ### JSON and YAML
 
-JSON output is pretty-printed and ends with a newline. YAML is parsed and written with `serde-saphyr`, a pure-Rust YAML library. Nesting deeper than 128 levels is rejected, as for JSON. Because the intermediate value is JSON-shaped, source features outside that data model may fail or change representation.
+JSON integers outside the signed and unsigned 64-bit range (such as `18446744073709551616`) fail with `outside the 64-bit range and would lose precision`, because the parser would otherwise round them through floating point. YAML plain integers that large are read as floating-point numbers by the YAML parser; quote them to keep them exact. JSON output is pretty-printed and ends with a newline. YAML is parsed and written with `serde-saphyr`, a pure-Rust YAML library. Nesting deeper than 128 levels is rejected, as for JSON. Because the intermediate value is JSON-shaped, source features outside that data model may fail or change representation.
 
 ### TOML
 

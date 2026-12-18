@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- JSON integers beyond the 64-bit range now fail the conversion instead of being silently rounded through floating point.
 - TOML `nan` and `inf` values now fail the conversion with a clear error instead of silently becoming null.
 - CSV output fails with a clear error when **Safe CSV for spreadsheets** would turn two keys into the same header (such as `=total` and `'=total`), instead of writing duplicate columns that cannot be read back.
 - Grayscale images with transparency converted to BMP keep their alpha channel (written as RGBA); they were written as opaque grayscale.
