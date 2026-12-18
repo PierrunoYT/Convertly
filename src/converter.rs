@@ -234,22 +234,29 @@ impl MemoryBudget {
         }
     }
 
-    /// Blocks until `bytes` fit. A request larger than the whole budget waits until it
-    /// can run alone.
-    fn reserve(&self, bytes: u64) -> Reservation<'_> {
+    /// Blocks until `bytes` fit, or fails immediately if `cancel` is set. A request
+    /// larger than the whole budget waits until it can run alone.
+    fn reserve(&self, bytes: u64, cancel: &AtomicBool) -> Result<Reservation<'_>> {
         let bytes = bytes.min(self.limit);
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         while *used + bytes > self.limit {
-            used = self
+            if cancel.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            let (guard, _) = self
                 .freed
-                .wait(used)
+                .wait_timeout(used, Duration::from_millis(100))
                 .unwrap_or_else(PoisonError::into_inner);
+            used = guard;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            bail!("cancelled");
         }
         *used += bytes;
-        Reservation {
+        Ok(Reservation {
             budget: self,
             bytes,
-        }
+        })
     }
 }
 
@@ -345,17 +352,19 @@ fn convert_image(
         let (w, h) = (u64::from(w), u64::from(h));
         memory = memory.saturating_add(u64::from(shown_width) * h * 16 + w * h * 4);
     }
-    let _memory = IMAGE_MEMORY.reserve(memory);
+    let _memory = IMAGE_MEMORY.reserve(memory, cancel)?;
     let mut img = DynamicImage::from_decoder(decoder).context("cannot decode image")?;
+    ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
     img.apply_orientation(orientation);
     if let Some((w, h)) = fitted {
         img = img.resize_exact(w, h, FilterType::Lanczos3);
+        ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
     }
 
     let mut writer = BufWriter::new(output);
     match target {
         "jpg" => {
-            encode_jpeg(&img, &mut writer, opts.quality)?;
+            encode_jpeg(img, &mut writer, opts.quality)?;
         }
         "avif" => {
             let encoder =
@@ -458,10 +467,11 @@ fn encoder_layout(img: DynamicImage, target: &str) -> DynamicImage {
         "tiff" if gray && alpha => DynamicImage::ImageRgba8(img.into_rgba8()),
         // GIF quantizes from RGBA.
         "gif" => DynamicImage::ImageRgba8(img.into_rgba8()),
-        // QOI has only RGB and RGBA.
-        "qoi" if alpha => DynamicImage::ImageRgba8(img.into_rgba8()),
-        "qoi" => DynamicImage::ImageRgb8(img.into_rgb8()),
-        // AVIF, BMP, TGA, WebP, PNM and 8-bit TIFF accept every 8-bit layout.
+        // QOI and AVIF encode RGB / RGBA; passing L8 to AvifEncoder would make it
+        // allocate and encode an unnecessary opaque alpha plane.
+        "qoi" | "avif" if alpha => DynamicImage::ImageRgba8(img.into_rgba8()),
+        "qoi" | "avif" => DynamicImage::ImageRgb8(img.into_rgb8()),
+        // BMP, TGA, WebP, PNM and 8-bit TIFF accept every 8-bit layout.
         _ => match (gray, alpha) {
             (true, false) => DynamicImage::ImageLuma8(img.into_luma8()),
             (true, true) => DynamicImage::ImageLumaA8(img.into_luma_alpha8()),
@@ -471,10 +481,11 @@ fn encoder_layout(img: DynamicImage, target: &str) -> DynamicImage {
     }
 }
 
-fn encode_jpeg(image: &DynamicImage, writer: &mut impl Write, quality: u8) -> Result<()> {
+fn encode_jpeg(image: DynamicImage, writer: &mut impl Write, quality: u8) -> Result<()> {
+    let rgb = flatten_on_white(image);
     {
         let mut encoder = JpegEncoder::new_with_quality(&mut *writer, quality);
-        encoder.encode_image(&DynamicImage::ImageRgb8(flatten_on_white(image)))?;
+        encoder.encode_image(&DynamicImage::ImageRgb8(rgb))?;
     }
     writer.flush().context("cannot flush JPEG output")?;
     Ok(())
@@ -482,16 +493,21 @@ fn encode_jpeg(image: &DynamicImage, writer: &mut impl Write, quality: u8) -> Re
 
 /// JPEG has no alpha. Dropping it would expose whatever color sits under transparent
 /// pixels (often black), so composite over white like image viewers and browsers do.
-fn flatten_on_white(image: &DynamicImage) -> image::RgbImage {
+fn flatten_on_white(image: DynamicImage) -> image::RgbImage {
     if !image.color().has_alpha() {
-        return image.to_rgb8();
+        return image.into_rgb8();
     }
-    image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
-        let [r, g, b, a] = image::GenericImageView::get_pixel(image, x, y).0;
+    let rgba = image.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    for &image::Rgba([r, g, b, a]) in rgba.pixels() {
         let a = u16::from(a);
         let over_white = |c: u8| ((u16::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
-        image::Rgb([over_white(r), over_white(g), over_white(b)])
-    })
+        rgb.push(over_white(r));
+        rgb.push(over_white(g));
+        rgb.push(over_white(b));
+    }
+    image::RgbImage::from_raw(width, height, rgb).expect("RGB buffer matches image dimensions")
 }
 
 // ---------------------------------------------------------------- data
@@ -1589,10 +1605,11 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
         static BUDGET: MemoryBudget = MemoryBudget::new(100);
-        let first = BUDGET.reserve(60);
+        let no_cancel = AtomicBool::new(false);
+        let first = BUDGET.reserve(60, &no_cancel).unwrap();
         let (tx, rx) = mpsc::channel();
         let waiter = std::thread::spawn(move || {
-            let _second = BUDGET.reserve(60);
+            let _second = BUDGET.reserve(60, &AtomicBool::new(false)).unwrap();
             tx.send(()).unwrap();
         });
         assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
@@ -1600,7 +1617,22 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         waiter.join().unwrap();
         // Oversized requests are clamped and run alone instead of deadlocking.
-        drop(BUDGET.reserve(1_000));
+        drop(BUDGET.reserve(1_000, &no_cancel).unwrap());
+    }
+
+    #[test]
+    fn memory_budget_waiter_stops_when_cancelled() {
+        static BUDGET: MemoryBudget = MemoryBudget::new(100);
+        let no_cancel = AtomicBool::new(false);
+        let first = BUDGET.reserve(60, &no_cancel).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let waiter = std::thread::spawn(move || BUDGET.reserve(60, &flag).map(|_| ()));
+        thread::sleep(Duration::from_millis(50));
+        cancel.store(true, Ordering::Relaxed);
+        let error = waiter.join().unwrap().unwrap_err();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        drop(first);
     }
 
     fn convert_text(name: &str, contents: &str, target: &str, opts: &Options) -> Result<String> {
@@ -1842,7 +1874,7 @@ mod tests {
             }
         }
         let mut writer = BufWriter::new(FailedDisk);
-        let error = encode_jpeg(&DynamicImage::new_rgb8(1, 1), &mut writer, 90).unwrap_err();
+        let error = encode_jpeg(DynamicImage::new_rgb8(1, 1), &mut writer, 90).unwrap_err();
         assert!(format!("{error:#}").contains("simulated disk full"));
     }
 
