@@ -26,7 +26,7 @@ After an import, the toolbar summarizes what was not queued: unsupported files, 
 
 ## Select targets and options
 
-Each row provides a **Convert to** menu with targets for its category. The **Image**, **Data**, **Audio**, and **Video** chips next to **Convert all** each open a menu that sets the target of every queued file in that category; a chip is disabled when no file of its category is queued. They change targets, not conversion status.
+Each row provides a **Convert to** menu with targets for its category (disabled once a row finishes). The **Image**, **Data**, **Audio**, and **Video** chips next to **Convert all** each open a menu that sets the target of every pending or failed file in that category; a chip is disabled when no unfinished file of its category is queued.
 
 The initial target is the first supported target that differs from the input extension, accounting for the `jpeg`/`jfif`/`jpg`, `apng`/`png`, `tif`/`tiff`, `pbm`/`pgm`/`ppm`/`pam`/`pnm`, `yml`/`yaml`, `aif`/`aifc`/`aiff`, `oga`/`ogg`, `m4b`/`m4a`, `mts`/`m2ts`/`ts`, and `asf`/`wmv` aliases.
 
@@ -57,7 +57,7 @@ The progress bar counts finished jobs, including failures; it is not a byte-leve
 - **Clear all** (bottom bar) removes all rows and resets the import summary without deleting files.
 - The row's **✖** removes that entry without deleting its source or output.
 
-To reconvert a completed source, remove its row and add it again. Changing a completed row's target alone does not schedule another conversion. Click **Cancel** next to **Convert** to stop a running batch: no new jobs start, FFmpeg jobs stop immediately, image and data jobs already running finish, and unfinished rows are marked `cancelled`. Closing the window during a batch cancels it the same way. There is no settings persistence or saved queue.
+To reconvert a completed source, remove its row and add it again. Click **Cancel** next to **Convert** to stop a running batch: no new jobs start, FFmpeg jobs stop immediately, image and data jobs already running finish, and unfinished rows are marked `cancelled`. Closing the window during a batch cancels it the same way. There is no settings persistence or saved queue.
 
 ## Troubleshooting
 

@@ -68,7 +68,7 @@ Once planning finishes, the batch thread starts scoped workers and joins them. J
 
 Each worker sends `Started(index)` and `Finished(index, result)` through an MPSC channel and requests an egui repaint. `App::poll` consumes messages without blocking, updates row status, and counts finished jobs. Channel disconnection ends the running state. Job completion order is not guaranteed.
 
-`Status` transitions are normally `Pending` → `Running` → `Done(output)` or `Failed(error)`. Failed rows can be rescheduled; completed rows remain excluded even if their target changes. Queue mutations are disabled during execution so message indices remain valid.
+`Status` transitions are normally `Pending` → `Running` → `Done(output)` or `Failed(error)`. Failed rows can be rescheduled; completed rows are locked against target changes and excluded from subsequent runs. Queue mutations are disabled during execution so message indices remain valid.
 
 Each batch has a cancel flag. **Cancel** sets it: workers stop taking jobs, running FFmpeg processes are killed within about 100 ms, and image/data jobs already running finish normally. Rows that never finished are marked `cancelled` (or `conversion did not finish` if workers exited for another reason) when the channel disconnects. A panic inside a conversion is caught with `catch_unwind` and reported as that row's `internal error`. Closing the window cancels the batch and waits up to 5 seconds for workers, so FFmpeg is stopped and staging files are cleaned up; an image or data job still running after that may leave a staging directory behind. There are no per-file progress callbacks.
 

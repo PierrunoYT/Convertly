@@ -524,7 +524,10 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("Convert all").color(theme::MUTED));
                 for cat in Category::ALL {
-                    let present = self.files.iter().any(|f| f.category == cat);
+                    let present = self
+                        .files
+                        .iter()
+                        .any(|f| f.category == cat && !matches!(f.status, Status::Done(_)));
                     let color = theme::category_color(cat);
                     let chip = theme::tinted(
                         format!("{}  {}", theme::category_icon(cat), cat.label()),
@@ -538,13 +541,19 @@ impl App {
                                     if ui.button(format!("All to {}", t.to_uppercase())).clicked() {
                                         self.files
                                             .iter_mut()
-                                            .filter(|f| f.category == cat)
+                                            .filter(|f| {
+                                                f.category == cat
+                                                    && !matches!(f.status, Status::Done(_))
+                                            })
                                             .for_each(|f| f.target = t);
                                     }
                                 }
                             })
                             .0
-                            .on_hover_text(format!("Set the target of every {} file", cat.label()));
+                            .on_hover_text(format!(
+                                "Set the target of every pending {} file",
+                                cat.label()
+                            ));
                     });
                 }
             });
@@ -823,20 +832,23 @@ impl App {
                                 });
 
                                 table_cell(ui, TARGET_W, ROW_HEIGHT, |ui| {
-                                    ui.add_enabled_ui(!busy, |ui| {
-                                        egui::ComboBox::from_id_salt(("target", i))
-                                            .selected_text(f.target.to_uppercase())
-                                            .width(96.0)
-                                            .show_ui(ui, |ui| {
-                                                for &t in f.category.targets() {
-                                                    ui.selectable_value(
-                                                        &mut f.target,
-                                                        t,
-                                                        t.to_uppercase(),
-                                                    );
-                                                }
-                                            });
-                                    });
+                                    ui.add_enabled_ui(
+                                        !busy && !matches!(f.status, Status::Done(_)),
+                                        |ui| {
+                                            egui::ComboBox::from_id_salt(("target", i))
+                                                .selected_text(f.target.to_uppercase())
+                                                .width(96.0)
+                                                .show_ui(ui, |ui| {
+                                                    for &t in f.category.targets() {
+                                                        ui.selectable_value(
+                                                            &mut f.target,
+                                                            t,
+                                                            t.to_uppercase(),
+                                                        );
+                                                    }
+                                                });
+                                        },
+                                    );
                                 });
 
                                 table_cell(ui, STATUS_W, ROW_HEIGHT, |ui| match &f.status {
