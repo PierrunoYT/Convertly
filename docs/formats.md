@@ -69,6 +69,8 @@ name = "sample"
 
 Converting back to JSON retains the `items` wrapper; it is not automatically removed. Nulls and other TOML-incompatible values cause serialization to fail.
 
+TOML dates, times, and date-times become strings with their RFC 3339 text (`2026-12-18`, `07:32:00`, `1979-05-27T07:32:00-08:00`), since JSON, YAML, and CSV have no date type. Converting back to TOML writes them as quoted strings, not TOML dates.
+
 TOML `nan` and `inf` values cannot be represented in the JSON-shaped intermediate value, so such inputs fail with `cannot be converted (no NaN or infinity)` instead of silently becoming null. YAML `.nan` and `.inf` are rejected by the YAML parser (`non-finite float`).
 
 ### CSV input

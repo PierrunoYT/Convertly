@@ -658,8 +658,7 @@ fn parse_with(budget: &ValueBudget, kind: &str, text: &str) -> Result<Value> {
             .charge_bytes(text.len() as u64 * TOML_PARSER_BYTES_PER_INPUT_BYTE)
             .map_err(|message| anyhow!(message))
             .and_then(|()| {
-                budget
-                    .seed()
+                ValueSeed { budget, toml: true }
                     .deserialize(toml::Deserializer::new(text))
                     .context("invalid TOML")
             }),
@@ -777,7 +776,10 @@ impl ValueBudget {
     }
 
     fn seed(&self) -> ValueSeed<'_> {
-        ValueSeed { budget: self }
+        ValueSeed {
+            budget: self,
+            toml: false,
+        }
     }
 }
 
@@ -787,7 +789,12 @@ impl ValueBudget {
 #[derive(Clone, Copy)]
 struct ValueSeed<'a> {
     budget: &'a ValueBudget,
+    /// Reading TOML, whose dates and times arrive as a private one-key map.
+    toml: bool,
 }
+
+/// The key `toml` uses to pass a date or time through serde as a map holding its text.
+const TOML_DATETIME_KEY: &str = "$__toml_private_datetime";
 
 impl ValueSeed<'_> {
     fn charge<E: de::Error>(self, bytes: usize) -> std::result::Result<(), E> {
@@ -871,6 +878,12 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
         self.budget.charge_map().map_err(de::Error::custom)?;
         let mut object = Map::new();
         while let Some(key) = map.next_key::<String>()? {
+            if self.toml && object.is_empty() && key == TOML_DATETIME_KEY {
+                // Keep the RFC 3339 text of a TOML date, time, or date-time.
+                let text: String = map.next_value()?;
+                self.charge(text.len())?;
+                return Ok(Value::String(text));
+            }
             self.charge(key.len())?;
             if object.contains_key(&key) {
                 return Err(de::Error::custom(format!("duplicate key {key:?}")));
@@ -2134,6 +2147,26 @@ mod tests {
         let json = convert_text("aliases.yaml", &yaml, "json", &Options::default()).unwrap();
         let value: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(value["refs"].as_array().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn toml_dates_and_times_become_strings() {
+        let toml = "date = 2026-12-18\ntime = 07:32:00\nlocal = 1979-05-27T07:32:00\n\
+                    offset = 1979-05-27T07:32:00-08:00\n";
+        let json = convert_text("dates.toml", toml, "json", &Options::default()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&json).unwrap(),
+            serde_json::json!({
+                "date": "2026-12-18",
+                "time": "07:32:00",
+                "local": "1979-05-27T07:32:00",
+                "offset": "1979-05-27T07:32:00-08:00",
+            })
+        );
+        // Only TOML input is unwrapped; the same key in JSON is ordinary data.
+        let json = r#"{"$__toml_private_datetime": "2026-12-18"}"#;
+        let yaml = convert_text("in.json", json, "yaml", &Options::default()).unwrap();
+        assert!(yaml.contains("__toml_private_datetime"), "{yaml}");
     }
 
     #[test]
