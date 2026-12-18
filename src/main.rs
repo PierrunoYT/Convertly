@@ -23,6 +23,8 @@ const APP_NAME: &str = "Convertly";
 const MAX_REPORTED_ERRORS: usize = 50;
 /// Import events buffered between the folder scan and the UI.
 const IMPORT_CHANNEL_CAPACITY: usize = 4096;
+/// Import events handled per frame, so a fast scan cannot stall the window.
+const IMPORT_EVENTS_PER_FRAME: usize = 2048;
 /// How long closing the window waits for running jobs to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
@@ -68,6 +70,51 @@ struct FileItem {
     category: Category,
     target: &'static str,
     status: Status,
+    /// Audio, video, or AVIF input; decided once when the row is added.
+    needs_ffmpeg: bool,
+}
+
+impl FileItem {
+    fn new(path: PathBuf, category: Category) -> Self {
+        let needs_ffmpeg = category.needs_ffmpeg()
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("avif"));
+        Self {
+            target: converter::default_target(&path, category),
+            path,
+            category,
+            status: Status::Pending,
+            needs_ffmpeg,
+        }
+    }
+}
+
+/// What the toolbar and bottom bar need from the queue, gathered in one pass per
+/// frame instead of a scan per control.
+#[derive(Default)]
+struct QueueSummary {
+    /// Rows not yet converted.
+    pending: usize,
+    /// Whether any pending row has each category, indexed like `Category::ALL`.
+    pending_categories: [bool; Category::ALL.len()],
+    /// Whether any pending row needs FFmpeg.
+    needs_ffmpeg: bool,
+}
+
+impl QueueSummary {
+    fn of(files: &[FileItem]) -> Self {
+        let mut summary = Self::default();
+        for file in files
+            .iter()
+            .filter(|f| !matches!(f.status, Status::Done(_)))
+        {
+            summary.pending += 1;
+            summary.pending_categories[file.category as usize] = true;
+            summary.needs_ffmpeg |= file.needs_ffmpeg;
+        }
+        summary
+    }
 }
 
 enum Msg {
@@ -240,6 +287,7 @@ struct App {
     finished: usize,
     import: Option<Import>,
     report: ImportReport,
+    summary: QueueSummary,
 }
 
 impl App {
@@ -263,6 +311,7 @@ impl App {
             finished: 0,
             import: None,
             report: ImportReport::default(),
+            summary: QueueSummary::default(),
         }
     }
 
@@ -314,21 +363,21 @@ impl App {
         });
     }
 
-    fn poll_import(&mut self) {
+    fn poll_import(&mut self, ctx: &egui::Context) {
         let Some(import) = &mut self.import else {
             return;
         };
-        loop {
+        for handled in 0.. {
+            if handled == IMPORT_EVENTS_PER_FRAME {
+                // The rest arrive next frame.
+                ctx.request_repaint();
+                break;
+            }
             match import.rx.try_recv() {
                 Ok(import::Event::File(path, category)) => {
                     if import.queued.insert(path.clone()) {
                         import.found += 1;
-                        self.files.push(FileItem {
-                            target: converter::default_target(&path, category),
-                            path,
-                            category,
-                            status: Status::Pending,
-                        });
+                        self.files.push(FileItem::new(path, category));
                     }
                 }
                 Ok(import::Event::Skipped(import::Skip::Unsupported)) => {
@@ -546,10 +595,7 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("Convert all").color(theme::MUTED));
                 for cat in Category::ALL {
-                    let present = self
-                        .files
-                        .iter()
-                        .any(|f| f.category == cat && !matches!(f.status, Status::Done(_)));
+                    let present = self.summary.pending_categories[cat as usize];
                     let color = theme::category_color(cat);
                     let chip = theme::tinted(
                         format!("{}  {}", theme::category_icon(cat), cat.label()),
@@ -682,17 +728,9 @@ impl App {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pending = self
-                    .files
-                    .iter()
-                    .filter(|f| !matches!(f.status, Status::Done(_)))
-                    .count();
-                let needs_ffmpeg = self.files.iter().any(|f| {
-                    !matches!(f.status, Status::Done(_))
-                        && (f.category.needs_ffmpeg() || converter::extension(&f.path) == "avif")
-                });
+                let pending = self.summary.pending;
                 // Wait for the FFmpeg check only when pending rows need FFmpeg.
-                let ready = !needs_ffmpeg || converter::ffmpeg_status().is_some();
+                let ready = !self.summary.needs_ffmpeg || converter::ffmpeg_status().is_some();
                 let convert = egui::Button::new(
                     RichText::new("Convert")
                         .size(16.0)
@@ -960,9 +998,10 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
-        self.poll_import();
+        self.poll_import(ctx);
+        self.summary = QueueSummary::of(&self.files);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -1088,6 +1127,32 @@ fn reveal(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_summary_covers_pending_rows_only() {
+        let item = |name: &str, category, done| {
+            let mut item = FileItem::new(PathBuf::from(name), category);
+            if done {
+                item.status = Status::Done(PathBuf::from("out"));
+            }
+            item
+        };
+        let files = [
+            item("a.PNG", Category::Image, false),
+            item("b.mp4", Category::Video, true),
+            item("c.json", Category::Data, false),
+        ];
+        let summary = QueueSummary::of(&files);
+        assert_eq!(summary.pending, 2);
+        assert_eq!(summary.pending_categories, [true, true, false, false]);
+        for (index, category) in Category::ALL.into_iter().enumerate() {
+            assert_eq!(category as usize, index);
+        }
+        // The finished video no longer needs FFmpeg; a pending AVIF does.
+        assert!(!summary.needs_ffmpeg);
+        let avif = [item("photo.AVIF", Category::Image, false)];
+        assert!(QueueSummary::of(&avif).needs_ffmpeg);
+    }
 
     #[test]
     fn panics_become_errors() {
