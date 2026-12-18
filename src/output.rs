@@ -12,6 +12,14 @@ use tempfile::{NamedTempFile, TempDir};
 
 const MAX_NAME_ATTEMPTS: usize = 10_000;
 
+/// Volume and file ID without the Unix change time, so `ctime` bumps (such as
+/// creating a hard link or changing permissions) cannot drop a source from protection.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct ObjectKey {
+    volume: u64,
+    index: u128,
+}
+
 /// File identity read once, without keeping the file open, so a batch holds no
 /// descriptors per queued job.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -40,9 +48,16 @@ impl FileKey {
         })
     }
 
+    fn object(self) -> ObjectKey {
+        ObjectKey {
+            volume: self.volume,
+            index: self.index,
+        }
+    }
+
     /// Same volume and file ID, ignoring the change time.
     fn same_object(self, other: Self) -> bool {
-        self.volume == other.volume && self.index == other.index
+        self.object() == other.object()
     }
 
     /// `generation` is 0 where it cannot be read: off Linux, on file systems without
@@ -122,7 +137,7 @@ fn same_file(a: Option<FileKey>, b: Option<FileKey>) -> bool {
 #[derive(Default)]
 struct ProtectedInputs {
     paths: HashSet<OsString>,
-    files: HashSet<FileKey>,
+    files: HashSet<ObjectKey>,
     // Encoders run concurrently; serialize publication so filesystem aliases
     // missed by name folding are rechecked after the preceding commit.
     publication: Mutex<()>,
@@ -144,7 +159,7 @@ impl ProtectedInputs {
         ));
         ensure!(input.metadata()?.is_file(), "source is not a regular file");
         if let Some(key) = FileKey::of_path(input).context("cannot check source identity")? {
-            self.files.insert(key);
+            self.files.insert(key.object());
         }
         Ok(())
     }
@@ -154,7 +169,7 @@ impl ProtectedInputs {
             return Ok(true);
         }
         match FileKey::of_path(path) {
-            Ok(Some(key)) => Ok(self.files.contains(&key)),
+            Ok(Some(key)) => Ok(self.files.contains(&key.object())),
             // Existing file whose identity cannot be checked: assume it may be a source.
             Ok(None) => Ok(true),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
@@ -232,7 +247,7 @@ impl OutputPlanner {
                     // Replace only files whose identity can be rechecked at commit
                     // and that are not a batch source.
                     match existing {
-                        Some(key) if !self.inputs.files.contains(&key) => Some(key),
+                        Some(key) if !self.inputs.files.contains(&key.object()) => Some(key),
                         _ => continue,
                     }
                 }
@@ -660,9 +675,32 @@ mod tests {
         let mut planner = protect_all([input.as_path()]);
         let plan = planner.plan(&input, None, "yaml", true).unwrap();
         fs::hard_link(&input, &output).unwrap();
-        assert!(publish(plan, b"replacement").is_err());
+        let error = publish(plan, b"replacement").unwrap_err();
+        assert!(
+            format!("{error:#}").contains("aliases a protected source"),
+            "{error:#}"
+        );
         assert_eq!(fs::read(input).unwrap(), b"source");
         assert_eq!(fs::read(output).unwrap(), b"source");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hard_link_to_source_stays_protected_after_ctime_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.json");
+        let alias = dir.path().join("input.yaml");
+        fs::write(&input, b"source").unwrap();
+        fs::hard_link(&input, &alias).unwrap();
+        let mut planner = protect_all([input.as_path()]);
+        // Changing permissions bumps st_ctime on the shared inode.
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o644)).unwrap();
+        let plan = planner.plan(&input, None, "yaml", true).unwrap();
+        assert_eq!(plan.path.file_name().unwrap(), "input (1).yaml");
+        publish(plan, b"converted").unwrap();
+        assert_eq!(fs::read(input).unwrap(), b"source");
+        assert_eq!(fs::read(alias).unwrap(), b"source");
     }
 
     #[test]

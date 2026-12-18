@@ -91,6 +91,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- Protected batch source identities now match by volume and file ID without Unix `ctime`, so `ctime` bumps (such as creating a hard link or changing permissions) cannot drop a source from hard-link protection.
 - Updated `serde_json` (1.0.157), `url` (2.5.9), `serde`/`serde_core`/`serde_derive` (1.0.230), and `pin-project-lite` (0.2.19) in `Cargo.lock` to resolve RustSec advisories and yanked crates flagged by `cargo deny check`.
 - The footer no longer keeps showing the previous batch's "N of M files" after files are added, removed, or cleared; it returns to the queue size.
 - CSV output writes one row per item when the root is an object with a single key holding an array of objects, so TOML `[[items]]` tables (including ConvertCraft's own TOML output) no longer collapse into one JSON cell.
