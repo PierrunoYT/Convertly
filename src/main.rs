@@ -903,7 +903,7 @@ impl App {
             self.add_paths(ctx, dropped);
         }
 
-        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        if !self.busy() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::unique("drop"),
