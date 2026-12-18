@@ -93,6 +93,7 @@ This changelog records the current implementation. `Cargo.toml` declares version
 
 ### Fixed
 
+- AVIF inputs are now checked against the 100-megapixel limit from their declared dimensions before FFmpeg decodes them, FFmpeg gets `-max_pixels`, and the decode takes its share of the shared image memory budget, so large or concurrent AVIF jobs cannot exhaust memory.
 - Media conversions no longer publish empty, header-only, or heavily damaged output as successful: FFmpeg now fails when more than 10% of frames fail to decode or an output stream receives nothing, and the backend also rejects empty staged files. An existing destination is left untouched.
 - On Unix the `.convertly-*` staging directory is now created owner-only (0700), as documented; it previously got 0777 minus the umask (usually 0755), so other local users could read partial output in a shared folder.
 - Retrying failed rows no longer replaces the output of a completed row in the same queue when overwriting is enabled; completed outputs are protected by name and file identity like sources.

@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -298,9 +298,25 @@ fn convert_image(
     // Holds the decoded AVIF until the conversion finishes.
     let _decoded_avif;
     if format == ImageFormat::Avif {
+        // FFmpeg decodes outside the `image` limits, so check the declared size and
+        // reserve FFmpeg's memory first.
+        let mut file = reader.into_inner().into_inner();
+        let (width, height) =
+            avif_dimensions(&mut file).context("cannot decode AVIF: no readable dimensions")?;
+        let pixels = u64::from(width) * u64::from(height);
+        ensure!(
+            pixels <= MAX_IMAGE_PIXELS,
+            "image is too large to convert ({width}×{height}; the limit is {} megapixels)",
+            MAX_IMAGE_PIXELS / 1_000_000
+        );
+        // FFmpeg's decoded frame (up to 12-bit 4:4:4) and its 16-bit RGBA conversion.
+        let decoding = IMAGE_MEMORY.reserve(pixels * AVIF_DECODE_BYTES_PER_PIXEL, cancel)?;
         // FFmpeg reopens the path; `open_source` checked its identity just before.
-        drop(reader);
+        drop(file);
         let png = decode_avif(input, scratch, cancel)?;
+        // Released before the decode below reserves its own share; holding both could
+        // wait forever for a budget only one of them fits.
+        drop(decoding);
         let file = png.reopen().context("cannot read decoded AVIF")?;
         reader = image::ImageReader::with_format(BufReader::new(file), ImageFormat::Png);
         _decoded_avif = png;
@@ -1095,14 +1111,12 @@ fn ffmpeg_args(target: &str) -> &'static [&'static str] {
 fn convert_media(input: &Path, output: &Path, target: &str, cancel: &AtomicBool) -> Result<()> {
     let ffmpeg = ffmpeg_path()
         .context("ffmpeg was not found on PATH — install it to convert audio/video")?;
-    run_ffmpeg(
-        ffmpeg,
-        input,
-        MEDIA_DEMUXERS,
-        ffmpeg_args(target),
-        output,
-        cancel,
-    )?;
+    let input = FfmpegInput {
+        path: input,
+        demuxers: MEDIA_DEMUXERS,
+        options: &[],
+    };
+    run_ffmpeg(ffmpeg, &[input], ffmpeg_args(target), output, cancel)?;
     ensure!(
         std::fs::metadata(output)?.len() > 0,
         "ffmpeg produced an empty file"
@@ -1138,6 +1152,83 @@ fn abort_on_flags(ffmpeg: &Path) -> &'static str {
 
 /// Largest decoded AVIF accepted: the pixel limit at 16-bit RGBA, before compression.
 const MAX_DECODED_AVIF_BYTES: u64 = MAX_IMAGE_PIXELS * 8;
+/// Estimated FFmpeg memory per pixel while decoding an AVIF.
+const AVIF_DECODE_BYTES_PER_PIXEL: u64 = 16;
+/// Boxes read per AVIF container level; real files have a handful.
+const MAX_AVIF_BOXES: usize = 4096;
+
+/// Width and height an AVIF declares in its item properties (`meta/iprp/ipco/ispe`),
+/// read from box headers without decoding. Every image item (the primary image, its
+/// alpha plane, grid tiles and the grid canvas) has an `ispe`; the largest is used,
+/// so a grid image is measured by its whole canvas.
+fn avif_dimensions(file: &mut (impl Read + Seek)) -> Result<(u32, u32)> {
+    let end = file.seek(SeekFrom::End(0))?;
+    let find = |file: &mut _, start, end, kind: &[u8; 4]| -> Result<(u64, u64)> {
+        child_boxes(file, start, end)?
+            .into_iter()
+            .find(|(found, ..)| found == kind)
+            .map(|(_, start, end)| (start, end))
+            .with_context(|| format!("no {} box", String::from_utf8_lossy(kind)))
+    };
+    let (meta, meta_end) = find(file, 0, end, b"meta")?;
+    // `meta` is a full box: version and flags precede its children.
+    let (iprp, iprp_end) = find(file, meta + 4, meta_end, b"iprp")?;
+    let (ipco, ipco_end) = find(file, iprp, iprp_end, b"ipco")?;
+    let mut largest: Option<(u32, u32)> = None;
+    for (kind, start, end) in child_boxes(file, ipco, ipco_end)? {
+        if &kind != b"ispe" {
+            continue;
+        }
+        ensure!(end - start >= 12, "malformed ispe box");
+        let mut ispe = [0u8; 12];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut ispe)?;
+        // Version and flags, then 32-bit width and height.
+        let width = u32::from_be_bytes([ispe[4], ispe[5], ispe[6], ispe[7]]);
+        let height = u32::from_be_bytes([ispe[8], ispe[9], ispe[10], ispe[11]]);
+        let area = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
+        if largest.is_none_or(|size| area((width, height)) > area(size)) {
+            largest = Some((width, height));
+        }
+    }
+    largest.context("no ispe box")
+}
+
+/// The ISO-BMFF boxes directly inside `start..end`, as (type, content start, end).
+fn child_boxes(
+    file: &mut (impl Read + Seek),
+    start: u64,
+    end: u64,
+) -> Result<Vec<([u8; 4], u64, u64)>> {
+    let mut boxes = Vec::new();
+    let mut position = start;
+    while position + 8 <= end {
+        ensure!(boxes.len() < MAX_AVIF_BOXES, "too many boxes");
+        let mut header = [0u8; 8];
+        file.seek(SeekFrom::Start(position))?;
+        file.read_exact(&mut header)?;
+        let size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let kind = [header[4], header[5], header[6], header[7]];
+        let (content, next) = match size {
+            // Extends to the end of its container.
+            0 => (position + 8, Some(end)),
+            1 => {
+                let mut large = [0u8; 8];
+                file.read_exact(&mut large)?;
+                (
+                    position + 16,
+                    position.checked_add(u64::from_be_bytes(large)),
+                )
+            }
+            size => (position + 8, position.checked_add(u64::from(size))),
+        };
+        let next = next.filter(|&next| next >= content && next <= end);
+        let next = next.context("malformed box size")?;
+        boxes.push((kind, content, next));
+        position = next;
+    }
+    Ok(boxes)
+}
 
 /// Decodes the primary AVIF image to a PNG in `scratch`. The `image` crate's AVIF
 /// decoder needs the native dav1d library, so FFmpeg (libdav1d or libaom) decodes it.
@@ -1149,6 +1240,9 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
         .tempfile_in(scratch)
         .context("cannot create decoded AVIF file")?;
     let limit = MAX_DECODED_AVIF_BYTES.to_string();
+    // Second line of defense behind `avif_dimensions`: the decoder refuses frames
+    // larger than the pixel limit.
+    let max_pixels = MAX_IMAGE_PIXELS.to_string();
     let args = [
         "-an",
         "-frames:v",
@@ -1161,7 +1255,12 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
         &limit,
     ];
     // AVIF uses the ISO-BMFF ("mov") demuxer.
-    run_ffmpeg(ffmpeg, input, "mov", &args, png.path(), cancel).context("cannot decode AVIF")?;
+    let input = FfmpegInput {
+        path: input,
+        demuxers: "mov",
+        options: &["-max_pixels", &max_pixels],
+    };
+    run_ffmpeg(ffmpeg, &[input], &args, png.path(), cancel).context("cannot decode AVIF")?;
     let size = std::fs::metadata(png.path())?.len();
     ensure!(size > 0, "cannot decode AVIF: FFmpeg produced no image");
     ensure!(
@@ -1172,22 +1271,36 @@ fn decode_avif(input: &Path, scratch: &Path, cancel: &AtomicBool) -> Result<Name
     Ok(png)
 }
 
+/// One FFmpeg input: only the `file` protocol and the listed demuxers may open it.
+struct FfmpegInput<'a> {
+    path: &'a Path,
+    demuxers: &'a str,
+    /// Further input options, placed before `-i`.
+    options: &'a [&'a str],
+}
+
 fn run_ffmpeg(
     ffmpeg: &Path,
-    input: &Path,
-    demuxers: &str,
+    inputs: &[FfmpegInput],
     args: &[&str],
     output: &Path,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let mut child = ffmpeg_command(ffmpeg)
+    let mut command = ffmpeg_command(ffmpeg);
+    command
         .args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
         .args(["-progress", "pipe:1"])
         .args(["-max_error_rate", FFMPEG_MAX_ERROR_RATE])
-        .args(["-abort_on", abort_on_flags(ffmpeg)])
-        .args(["-protocol_whitelist", "file", "-format_whitelist", demuxers])
-        .arg("-i")
-        .arg(input)
+        .args(["-abort_on", abort_on_flags(ffmpeg)]);
+    for input in inputs {
+        command
+            .args(["-protocol_whitelist", "file"])
+            .args(["-format_whitelist", input.demuxers])
+            .args(input.options)
+            .arg("-i")
+            .arg(input.path);
+    }
+    let mut child = command
         .args(args)
         .arg(output)
         .stdin(Stdio::null())
@@ -1573,6 +1686,63 @@ mod tests {
             format!("{error:#}").contains("cannot decode AVIF"),
             "{error:#}"
         );
+        assert_eq!(std::fs::read_dir(out).unwrap().count(), 0);
+    }
+
+    fn mp4_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut bytes = (8 + payload.len() as u32).to_be_bytes().to_vec();
+        bytes.extend_from_slice(kind);
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    #[test]
+    fn avif_dimensions_are_read_from_item_properties() {
+        // A file written by the AVIF encoder.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.png");
+        image::RgbImage::new(64, 48).save(&src).unwrap();
+        let avif = convert_to(
+            &src,
+            dir.path(),
+            Category::Image,
+            "avif",
+            &Options::default(),
+        )
+        .unwrap();
+        let mut file = File::open(avif).unwrap();
+        assert_eq!(avif_dimensions(&mut file).unwrap(), (64, 48));
+
+        // A grid canvas larger than its tiles, a 64-bit box size, and truncation.
+        let ispe = |w: u32, h: u32| {
+            let payload = [[0; 4], w.to_be_bytes(), h.to_be_bytes()].concat();
+            mp4_box(b"ispe", &payload)
+        };
+        let ipco = mp4_box(b"ipco", &[ispe(512, 512), ispe(1024, 768)].concat());
+        let meta = mp4_box(b"meta", &[&[0; 4][..], &mp4_box(b"iprp", &ipco)].concat());
+        let mut large = 1u32.to_be_bytes().to_vec();
+        large.extend_from_slice(b"free");
+        large.extend_from_slice(&16u64.to_be_bytes());
+        let bytes = [mp4_box(b"ftyp", b"avif\0\0\0\0"), large, meta].concat();
+        let mut cursor = std::io::Cursor::new(&bytes);
+        assert_eq!(avif_dimensions(&mut cursor).unwrap(), (1024, 768));
+        let mut cursor = std::io::Cursor::new(&bytes[..bytes.len() - 6]);
+        assert!(avif_dimensions(&mut cursor).is_err());
+    }
+
+    #[test]
+    fn oversized_avif_is_rejected_before_ffmpeg_decodes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("huge.avif");
+        let ispe = [[0; 4], 20_000u32.to_be_bytes(), 20_000u32.to_be_bytes()].concat();
+        let ipco = mp4_box(b"ipco", &mp4_box(b"ispe", &ispe));
+        let meta = mp4_box(b"meta", &[&[0; 4][..], &mp4_box(b"iprp", &ipco)].concat());
+        let bytes = [mp4_box(b"ftyp", b"avif\0\0\0\0avifmif1"), meta].concat();
+        std::fs::write(&src, bytes).unwrap();
+        let out = dir.path().join("out");
+        let error =
+            convert_to(&src, &out, Category::Image, "png", &Options::default()).unwrap_err();
+        assert!(format!("{error:#}").contains("20000×20000"), "{error:#}");
         assert_eq!(std::fs::read_dir(out).unwrap().count(), 0);
     }
 
